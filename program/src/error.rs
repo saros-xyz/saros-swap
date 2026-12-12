@@ -102,6 +102,12 @@ pub enum SwapError {
     /// The operation cannot be performed on the given curve
     #[error("The operation cannot be performed on the given curve")]
     UnsupportedCurveOperation,
+    /// The signer is not the program owner
+    #[error("The signer is not the program owner")]
+    Unauthorized,
+    /// The pool's token A / token B accounts cannot be rescued from
+    #[error("Cannot rescue tokens from the pool's token A or token B account")]
+    CannotRescueReserve,
 }
 impl From<SwapError> for ProgramError {
     fn from(e: SwapError) -> Self {

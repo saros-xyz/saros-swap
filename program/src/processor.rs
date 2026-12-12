@@ -9,7 +9,7 @@ use crate::{
     },
     error::SwapError,
     instruction::{
-        DepositAllTokenTypes, DepositSingleTokenTypeExactAmountIn, Initialize, Swap,
+        DepositAllTokenTypes, DepositSingleTokenTypeExactAmountIn, Initialize, RescueToken, Swap,
         SwapInstruction, WithdrawAllTokenTypes, WithdrawSingleTokenTypeExactAmountOut,
     },
     state::{SwapState, SwapV1, SwapVersion},
@@ -1008,6 +1008,77 @@ impl Processor {
         Ok(())
     }
 
+    /// Processes a [RescueToken](enum.Instruction.html).
+    ///
+    /// Moves tokens out of a stray token account owned by the swap authority
+    /// (e.g. an ATA someone created by sending a random token to the pool
+    /// authority). The pool's token A / B accounts are never valid sources, so
+    /// liquidity cannot be touched.
+    pub fn process_rescue_token(
+        program_id: &Pubkey,
+        amount: u64,
+        accounts: &[AccountInfo],
+        swap_constraints: &Option<SwapConstraints>,
+    ) -> ProgramResult {
+        let account_info_iter = &mut accounts.iter();
+        let swap_info = next_account_info(account_info_iter)?;
+        let authority_info = next_account_info(account_info_iter)?;
+        let owner_info = next_account_info(account_info_iter)?;
+        let source_info = next_account_info(account_info_iter)?;
+        let destination_info = next_account_info(account_info_iter)?;
+        let token_program_info = next_account_info(account_info_iter)?;
+
+        // Only the program owner may rescue. Without constraints there is no
+        // owner, so rescue is disabled.
+        let owner_key = swap_constraints
+            .as_ref()
+            .ok_or(SwapError::Unauthorized)?
+            .owner_key
+            .parse::<Pubkey>()
+            .map_err(|_| SwapError::Unauthorized)?;
+        if *owner_info.key != owner_key {
+            return Err(SwapError::Unauthorized.into());
+        }
+        if !owner_info.is_signer {
+            return Err(ProgramError::MissingRequiredSignature);
+        }
+
+        if swap_info.owner != program_id {
+            return Err(ProgramError::IncorrectProgramId);
+        }
+        let token_swap = SwapVersion::unpack(&swap_info.data.borrow())?;
+        if *authority_info.key
+            != Self::authority_id(program_id, swap_info.key, token_swap.bump_seed())?
+        {
+            return Err(SwapError::InvalidProgramAddress.into());
+        }
+        if *token_program_info.key != *token_swap.token_program_id() {
+            return Err(SwapError::IncorrectTokenProgramId.into());
+        }
+        if *source_info.key == *token_swap.token_a_account()
+            || *source_info.key == *token_swap.token_b_account()
+        {
+            return Err(SwapError::CannotRescueReserve.into());
+        }
+
+        // The authority must own the source outright. Being merely a delegate
+        // would let the transfer below spend someone else's tokens.
+        let source = Self::unpack_token_account(source_info, token_swap.token_program_id())?;
+        if source.owner != *authority_info.key {
+            return Err(SwapError::InvalidOwner.into());
+        }
+
+        Self::token_transfer(
+            swap_info.key,
+            token_program_info.clone(),
+            source_info.clone(),
+            destination_info.clone(),
+            authority_info.clone(),
+            token_swap.bump_seed(),
+            amount,
+        )
+    }
+
     /// Processes an [Instruction](enum.Instruction.html).
     pub fn process(program_id: &Pubkey, accounts: &[AccountInfo], input: &[u8]) -> ProgramResult {
         Self::process_with_constraints(program_id, accounts, input, &SWAP_CONSTRAINTS)
@@ -1089,6 +1160,10 @@ impl Processor {
                     accounts,
                 )
             }
+            SwapInstruction::RescueToken(RescueToken { amount }) => {
+                msg!("Instruction: RescueToken");
+                Self::process_rescue_token(program_id, amount, accounts, swap_constraints)
+            }
         }
     }
 }
@@ -1157,6 +1232,12 @@ impl PrintProgramError for SwapError {
             SwapError::UnsupportedCurveOperation => {
                 msg!("Error: The operation cannot be performed on the given curve")
             }
+            SwapError::Unauthorized => {
+                msg!("Error: The signer is not the program owner")
+            }
+            SwapError::CannotRescueReserve => {
+                msg!("Error: Cannot rescue tokens from the pool's token A or token B account")
+            }
         }
     }
 }
@@ -1179,8 +1260,9 @@ mod tests {
             constant_product::ConstantProductCurve, offset::OffsetCurve,
         },
         instruction::{
-            deposit_all_token_types, deposit_single_token_type_exact_amount_in, initialize, swap,
-            withdraw_all_token_types, withdraw_single_token_type_exact_amount_out,
+            deposit_all_token_types, deposit_single_token_type_exact_amount_in, initialize,
+            rescue_token, swap, withdraw_all_token_types,
+            withdraw_single_token_type_exact_amount_out,
         },
     };
     use solana_program::{instruction::Instruction, program_stubs, rent::Rent};
@@ -5819,6 +5901,368 @@ mod tests {
             total_fee,
             host_fee_account.amount + owner_fee_account.amount
         );
+    }
+
+    fn do_rescue(
+        instruction: Instruction,
+        swap_account: &mut Account,
+        source_account: &mut Account,
+        destination_account: &mut Account,
+        constraints: &Option<SwapConstraints>,
+    ) -> ProgramResult {
+        do_process_instruction_with_fee_constraints(
+            instruction,
+            vec![
+                swap_account,
+                &mut Account::default(),
+                &mut Account::default(),
+                source_account,
+                destination_account,
+                &mut Account::default(),
+            ],
+            constraints,
+        )
+    }
+
+    #[test]
+    fn test_rescue_token() {
+        let owner_key = Pubkey::new_unique();
+        let user_key = Pubkey::new_unique();
+        // Fees::unpack always yields the hard-coded FEES, so use those
+        let fees = Fees::default();
+        let swap_curve = SwapCurve {
+            curve_type: CurveType::ConstantProduct,
+            calculator: Box::new(ConstantProductCurve {}),
+        };
+        let owner_key_str = &owner_key.to_string();
+        let valid_curve_types = &[CurveType::ConstantProduct];
+        let constraints = Some(SwapConstraints {
+            owner_key: owner_key_str,
+            valid_curve_types,
+            fees: &fees,
+        });
+
+        let token_a_amount = 1_000_000;
+        let token_b_amount = 5_000_000;
+        let mut accounts = SwapAccountInfo::new(
+            &owner_key,
+            fees.clone(),
+            swap_curve,
+            token_a_amount,
+            token_b_amount,
+        );
+        do_process_instruction_with_fee_constraints(
+            initialize(
+                &SWAP_PROGRAM_ID,
+                &spl_token::id(),
+                &accounts.swap_key,
+                &accounts.authority_key,
+                &accounts.token_a_key,
+                &accounts.token_b_key,
+                &accounts.pool_mint_key,
+                &accounts.pool_fee_key,
+                &accounts.pool_token_key,
+                accounts.fees.clone(),
+                accounts.swap_curve.clone(),
+            )
+            .unwrap(),
+            vec![
+                &mut accounts.swap_account,
+                &mut Account::default(),
+                &mut accounts.token_a_account,
+                &mut accounts.token_b_account,
+                &mut accounts.pool_mint_account,
+                &mut accounts.pool_fee_account,
+                &mut accounts.pool_token_account,
+                &mut Account::default(),
+            ],
+            &constraints,
+        )
+        .unwrap();
+
+        let swap_key = accounts.swap_key;
+        let authority_key = accounts.authority_key;
+        let ix = |authority: &Pubkey,
+                  owner: &Pubkey,
+                  source: &Pubkey,
+                  destination: &Pubkey,
+                  amount: u64| {
+            rescue_token(
+                &SWAP_PROGRAM_ID,
+                &spl_token::id(),
+                &swap_key,
+                authority,
+                owner,
+                source,
+                destination,
+                RescueToken { amount },
+            )
+            .unwrap()
+        };
+
+        // A token unrelated to the pool, sent to an account owned by the swap authority.
+        let stray_amount = 7_777;
+        let (stray_mint_key, mut stray_mint_account) =
+            create_mint(&spl_token::id(), &user_key, None);
+        let (stray_key, mut stray_account) = mint_token(
+            &spl_token::id(),
+            &stray_mint_key,
+            &mut stray_mint_account,
+            &user_key,
+            &authority_key,
+            stray_amount,
+        );
+        let (recipient_key, mut recipient_account) = mint_token(
+            &spl_token::id(),
+            &stray_mint_key,
+            &mut stray_mint_account,
+            &user_key,
+            &user_key,
+            0,
+        );
+
+        // signer is not the program owner
+        {
+            let not_owner = Pubkey::new_unique();
+            assert_eq!(
+                Err(SwapError::Unauthorized.into()),
+                do_rescue(
+                    ix(&authority_key, &not_owner, &stray_key, &recipient_key, 1),
+                    &mut accounts.swap_account,
+                    &mut stray_account,
+                    &mut recipient_account,
+                    &constraints,
+                )
+            );
+        }
+
+        // program owner did not sign
+        {
+            let mut instruction = ix(&authority_key, &owner_key, &stray_key, &recipient_key, 1);
+            instruction.accounts[2].is_signer = false;
+            assert_eq!(
+                Err(ProgramError::MissingRequiredSignature),
+                do_rescue(
+                    instruction,
+                    &mut accounts.swap_account,
+                    &mut stray_account,
+                    &mut recipient_account,
+                    &constraints,
+                )
+            );
+        }
+
+        // no constraints means no program owner, so rescue is disabled
+        {
+            assert_eq!(
+                Err(SwapError::Unauthorized.into()),
+                do_rescue(
+                    ix(&authority_key, &owner_key, &stray_key, &recipient_key, 1),
+                    &mut accounts.swap_account,
+                    &mut stray_account,
+                    &mut recipient_account,
+                    &None,
+                )
+            );
+        }
+
+        // wrong swap authority
+        {
+            let wrong_authority = Pubkey::new_unique();
+            assert_eq!(
+                Err(SwapError::InvalidProgramAddress.into()),
+                do_rescue(
+                    ix(&wrong_authority, &owner_key, &stray_key, &recipient_key, 1),
+                    &mut accounts.swap_account,
+                    &mut stray_account,
+                    &mut recipient_account,
+                    &constraints,
+                )
+            );
+        }
+
+        // wrong token program
+        {
+            let mut instruction = ix(&authority_key, &owner_key, &stray_key, &recipient_key, 1);
+            instruction.accounts[5].pubkey = Pubkey::new_unique();
+            assert_eq!(
+                Err(SwapError::IncorrectTokenProgramId.into()),
+                do_rescue(
+                    instruction,
+                    &mut accounts.swap_account,
+                    &mut stray_account,
+                    &mut recipient_account,
+                    &constraints,
+                )
+            );
+        }
+
+        // pool reserves (token A / token B) can never be rescued from
+        {
+            let (user_a_key, mut user_a_account, user_b_key, mut user_b_account, _, _) =
+                accounts.setup_token_accounts(&owner_key, &user_key, 0, 0, 0);
+            let mut reserve_a = accounts.token_a_account.clone();
+            let mut reserve_b = accounts.token_b_account.clone();
+            assert_eq!(
+                Err(SwapError::CannotRescueReserve.into()),
+                do_rescue(
+                    ix(&authority_key, &owner_key, &accounts.token_a_key, &user_a_key, 1),
+                    &mut accounts.swap_account,
+                    &mut reserve_a,
+                    &mut user_a_account,
+                    &constraints,
+                )
+            );
+            assert_eq!(
+                Err(SwapError::CannotRescueReserve.into()),
+                do_rescue(
+                    ix(&authority_key, &owner_key, &accounts.token_b_key, &user_b_key, 1),
+                    &mut accounts.swap_account,
+                    &mut reserve_b,
+                    &mut user_b_account,
+                    &constraints,
+                )
+            );
+        }
+
+        // source where the swap authority is only a delegate, not the owner
+        {
+            let delegated_amount = 500;
+            let (delegated_key, mut delegated_account) = mint_token(
+                &spl_token::id(),
+                &stray_mint_key,
+                &mut stray_mint_account,
+                &user_key,
+                &user_key,
+                delegated_amount,
+            );
+            do_process_instruction(
+                approve(
+                    &spl_token::id(),
+                    &delegated_key,
+                    &authority_key,
+                    &user_key,
+                    &[],
+                    delegated_amount,
+                )
+                .unwrap(),
+                vec![
+                    &mut delegated_account,
+                    &mut Account::default(),
+                    &mut Account::default(),
+                ],
+            )
+            .unwrap();
+            assert_eq!(
+                Err(SwapError::InvalidOwner.into()),
+                do_rescue(
+                    ix(
+                        &authority_key,
+                        &owner_key,
+                        &delegated_key,
+                        &recipient_key,
+                        delegated_amount
+                    ),
+                    &mut accounts.swap_account,
+                    &mut delegated_account,
+                    &mut recipient_account,
+                    &constraints,
+                )
+            );
+        }
+
+        // more than the stray account holds
+        {
+            assert_eq!(
+                Err(TokenError::InsufficientFunds.into()),
+                do_rescue(
+                    ix(
+                        &authority_key,
+                        &owner_key,
+                        &stray_key,
+                        &recipient_key,
+                        stray_amount + 1
+                    ),
+                    &mut accounts.swap_account,
+                    &mut stray_account,
+                    &mut recipient_account,
+                    &constraints,
+                )
+            );
+        }
+
+        // success: partial, then the rest
+        {
+            let first = 1_000;
+            do_rescue(
+                ix(&authority_key, &owner_key, &stray_key, &recipient_key, first),
+                &mut accounts.swap_account,
+                &mut stray_account,
+                &mut recipient_account,
+                &constraints,
+            )
+            .unwrap();
+            let stray = spl_token::state::Account::unpack(&stray_account.data).unwrap();
+            let recipient = spl_token::state::Account::unpack(&recipient_account.data).unwrap();
+            assert_eq!(stray.amount, stray_amount - first);
+            assert_eq!(recipient.amount, first);
+
+            do_rescue(
+                ix(
+                    &authority_key,
+                    &owner_key,
+                    &stray_key,
+                    &recipient_key,
+                    stray_amount - first,
+                ),
+                &mut accounts.swap_account,
+                &mut stray_account,
+                &mut recipient_account,
+                &constraints,
+            )
+            .unwrap();
+            let stray = spl_token::state::Account::unpack(&stray_account.data).unwrap();
+            let recipient = spl_token::state::Account::unpack(&recipient_account.data).unwrap();
+            assert_eq!(stray.amount, 0);
+            assert_eq!(recipient.amount, stray_amount);
+        }
+
+        // the pool's own LP token, sent to the authority, is rescuable too
+        {
+            let lp_amount = 42;
+            let (stray_lp_key, mut stray_lp_account) = mint_token(
+                &spl_token::id(),
+                &accounts.pool_mint_key,
+                &mut accounts.pool_mint_account,
+                &authority_key,
+                &authority_key,
+                lp_amount,
+            );
+            let (user_lp_key, mut user_lp_account) = mint_token(
+                &spl_token::id(),
+                &accounts.pool_mint_key,
+                &mut accounts.pool_mint_account,
+                &authority_key,
+                &user_key,
+                0,
+            );
+            do_rescue(
+                ix(&authority_key, &owner_key, &stray_lp_key, &user_lp_key, lp_amount),
+                &mut accounts.swap_account,
+                &mut stray_lp_account,
+                &mut user_lp_account,
+                &constraints,
+            )
+            .unwrap();
+            let user_lp = spl_token::state::Account::unpack(&user_lp_account.data).unwrap();
+            assert_eq!(user_lp.amount, lp_amount);
+        }
+
+        // reserves were never touched
+        let reserve_a = spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+        let reserve_b = spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
+        assert_eq!(reserve_a.amount, token_a_amount);
+        assert_eq!(reserve_b.amount, token_b_amount);
     }
 
     #[test]

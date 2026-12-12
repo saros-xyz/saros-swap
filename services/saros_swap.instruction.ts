@@ -420,6 +420,44 @@ export class SarosSwapInstructionService {
     });
   }
 
+  static rescueToken(
+    poolAddress: PublicKey,
+    ownerAddress: PublicKey, // program owner, must sign
+    sourceTokenAddress: PublicKey, // stray token account owned by the pool authority
+    destinationTokenAddress: PublicKey,
+    amount: BN,
+    sarosSwapProgramId: PublicKey,
+  ): TransactionInstruction {
+    const dataLayout = borsh.struct([
+      borsh.u8('instruction'),
+      borsh.u64('amount'),
+    ]);
+    const request = {
+      instruction: 6, // RescueToken instruction
+      amount,
+    };
+    const data = BorshService.serialize(dataLayout, request, 64);
+
+    const [poolAuthorityAddress,] = this.findPoolAuthorityAddress(
+      poolAddress,
+      sarosSwapProgramId,
+    );
+    const keys: AccountMeta[] = [
+      <AccountMeta>{ pubkey: poolAddress, isSigner: false, isWritable: false },
+      <AccountMeta>{ pubkey: poolAuthorityAddress, isSigner: false, isWritable: false },
+      <AccountMeta>{ pubkey: ownerAddress, isSigner: true, isWritable: false },
+      <AccountMeta>{ pubkey: sourceTokenAddress, isSigner: false, isWritable: true },
+      <AccountMeta>{ pubkey: destinationTokenAddress, isSigner: false, isWritable: true },
+      <AccountMeta>{ pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+    ];
+
+    return new TransactionInstruction({
+      data,
+      keys,
+      programId: sarosSwapProgramId,
+    });
+  }
+
   static decodePoolData(
     data,
   ): PoolInfo {
