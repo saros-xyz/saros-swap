@@ -22,6 +22,8 @@ use solana_program::program_error::ProgramError;
 pub struct SwapConstraints<'a> {
     /// Owner of the program
     pub owner_key: &'a str,
+    /// Key allowed to rescue tokens sent to a swap authority by mistake
+    pub rescue_key: &'a str,
     /// Valid curve types
     pub valid_curve_types: &'a [CurveType],
     /// Valid fees
@@ -65,6 +67,12 @@ const OWNER_KEY: &str = "8ST8fTBGKaVPx4f1KG1zMMw4EJmSJBW2UgX1JR2pPoVa";
 
 #[cfg(all(not(feature = "localhost")))]
 const OWNER_KEY: &str = "FDbLZ5DRo61queVRH9LL1mQnsiAoubQEnoCRuPEmH9M8";
+
+#[cfg(feature = "localhost")]
+const RESCUE_KEY: &str = "8ST8fTBGKaVPx4f1KG1zMMw4EJmSJBW2UgX1JR2pPoVa";
+
+#[cfg(all(not(feature = "localhost")))]
+const RESCUE_KEY: &str = "5CLctYx1inGCDnQCVmicx9uHPaqwghEsSEeFYZnk2L6x";
 /// default value for fee
 //#[cfg(feature = "production")]
 pub const FEES: &Fees = &Fees {
@@ -91,6 +99,7 @@ pub const SWAP_CONSTRAINTS: Option<SwapConstraints> = {
     {
         Some(SwapConstraints {
             owner_key: OWNER_KEY,
+            rescue_key: RESCUE_KEY,
             valid_curve_types: VALID_CURVE_TYPES,
             fees: FEES,
         })
@@ -136,6 +145,7 @@ mod tests {
         };
         let constraints = SwapConstraints {
             owner_key,
+            rescue_key: "",
             valid_curve_types: &[curve_type],
             fees: &valid_fees,
         };

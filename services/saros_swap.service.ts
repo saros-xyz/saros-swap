@@ -592,12 +592,12 @@ export class SarosSwapService {
   }
 
   // Move tokens that were mistakenly sent to the pool authority to a recipient wallet.
-  // ownerAccount must be the program owner. amount defaults to the full balance.
+  // rescueAuthorityAccount must be the program's RESCUE_KEY. amount defaults to the full balance.
   static async rescueToken(
     connection: Connection,
     payerAccount: Keypair,
     poolAddress: PublicKey,
-    ownerAccount: Keypair,
+    rescueAuthorityAccount: Keypair,
     sourceTokenAddress: PublicKey, // stray token account owned by the pool authority
     recipientAddress: PublicKey, // SOL address
     amount: BN | null,
@@ -626,7 +626,7 @@ export class SarosSwapService {
 
     const rescueInstruction = SarosSwapInstructionService.rescueToken(
       poolAddress,
-      ownerAccount.publicKey,
+      rescueAuthorityAccount.publicKey,
       sourceTokenAddress,
       recipientTokenAddress,
       rescueAmount,
@@ -636,7 +636,7 @@ export class SarosSwapService {
 
     const txSign = await sendTransaction(connection, transaction, [
       payerAccount,
-      ownerAccount,
+      rescueAuthorityAccount,
     ]);
 
     console.info(`Rescued ${rescueAmount.toString()} tokens from ${sourceTokenAddress} of pool ${poolAddress}`, '---', txSign, '\n');

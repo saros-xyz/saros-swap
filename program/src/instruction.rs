@@ -196,13 +196,13 @@ pub enum SwapInstruction {
     WithdrawSingleTokenTypeExactAmountOut(WithdrawSingleTokenTypeExactAmountOut),
 
     ///   Rescue tokens that were mistakenly sent to a token account owned by
-    ///   the swap authority. Only the program owner (`SwapConstraints::owner_key`)
+    ///   the swap authority. Only the rescue key (`SwapConstraints::rescue_key`)
     ///   may call this. The pool's token A and token B accounts hold the
     ///   liquidity and can never be used as the source.
     ///
     ///   0. `[]` Token-swap
     ///   1. `[]` swap authority
-    ///   2. `[signer]` Program owner
+    ///   2. `[signer]` Rescue authority (`SwapConstraints::rescue_key`)
     ///   3. `[writable]` Source token account, owned by swap authority. Must not
     ///   be the swap's token A or token B account.
     ///   4. `[writable]` Destination token account, same mint as the source.
@@ -589,7 +589,7 @@ pub fn rescue_token(
     token_program_id: &Pubkey,
     swap_pubkey: &Pubkey,
     authority_pubkey: &Pubkey,
-    owner_pubkey: &Pubkey,
+    rescue_authority_pubkey: &Pubkey,
     source_pubkey: &Pubkey,
     destination_pubkey: &Pubkey,
     instruction: RescueToken,
@@ -599,7 +599,7 @@ pub fn rescue_token(
     let accounts = vec![
         AccountMeta::new_readonly(*swap_pubkey, false),
         AccountMeta::new_readonly(*authority_pubkey, false),
-        AccountMeta::new_readonly(*owner_pubkey, true),
+        AccountMeta::new_readonly(*rescue_authority_pubkey, true),
         AccountMeta::new(*source_pubkey, false),
         AccountMeta::new(*destination_pubkey, false),
         AccountMeta::new_readonly(*token_program_id, false),

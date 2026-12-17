@@ -422,7 +422,7 @@ export class SarosSwapInstructionService {
 
   static rescueToken(
     poolAddress: PublicKey,
-    ownerAddress: PublicKey, // program owner, must sign
+    rescueAuthorityAddress: PublicKey, // program RESCUE_KEY, must sign
     sourceTokenAddress: PublicKey, // stray token account owned by the pool authority
     destinationTokenAddress: PublicKey,
     amount: BN,
@@ -445,7 +445,7 @@ export class SarosSwapInstructionService {
     const keys: AccountMeta[] = [
       <AccountMeta>{ pubkey: poolAddress, isSigner: false, isWritable: false },
       <AccountMeta>{ pubkey: poolAuthorityAddress, isSigner: false, isWritable: false },
-      <AccountMeta>{ pubkey: ownerAddress, isSigner: true, isWritable: false },
+      <AccountMeta>{ pubkey: rescueAuthorityAddress, isSigner: true, isWritable: false },
       <AccountMeta>{ pubkey: sourceTokenAddress, isSigner: false, isWritable: true },
       <AccountMeta>{ pubkey: destinationTokenAddress, isSigner: false, isWritable: true },
       <AccountMeta>{ pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },

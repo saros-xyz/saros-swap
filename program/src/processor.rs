@@ -1023,23 +1023,23 @@ impl Processor {
         let account_info_iter = &mut accounts.iter();
         let swap_info = next_account_info(account_info_iter)?;
         let authority_info = next_account_info(account_info_iter)?;
-        let owner_info = next_account_info(account_info_iter)?;
+        let rescue_authority_info = next_account_info(account_info_iter)?;
         let source_info = next_account_info(account_info_iter)?;
         let destination_info = next_account_info(account_info_iter)?;
         let token_program_info = next_account_info(account_info_iter)?;
 
-        // Only the program owner may rescue. Without constraints there is no
-        // owner, so rescue is disabled.
-        let owner_key = swap_constraints
+        // Only the rescue key may rescue. Without constraints there is no
+        // rescue key, so rescue is disabled.
+        let rescue_key = swap_constraints
             .as_ref()
             .ok_or(SwapError::Unauthorized)?
-            .owner_key
+            .rescue_key
             .parse::<Pubkey>()
             .map_err(|_| SwapError::Unauthorized)?;
-        if *owner_info.key != owner_key {
+        if *rescue_authority_info.key != rescue_key {
             return Err(SwapError::Unauthorized.into());
         }
-        if !owner_info.is_signer {
+        if !rescue_authority_info.is_signer {
             return Err(ProgramError::MissingRequiredSignature);
         }
 
@@ -2685,6 +2685,7 @@ mod tests {
             let valid_curve_types = &[CurveType::ConstantProduct];
             let constraints = Some(SwapConstraints {
                 owner_key,
+                rescue_key: "",
                 valid_curve_types,
                 fees: &fees,
             });
@@ -2754,6 +2755,7 @@ mod tests {
             let valid_curve_types = &[CurveType::ConstantProduct];
             let constraints = Some(SwapConstraints {
                 owner_key,
+                rescue_key: "",
                 valid_curve_types,
                 fees: &fees,
             });
@@ -2825,6 +2827,7 @@ mod tests {
             let valid_curve_types = &[CurveType::ConstantProduct];
             let constraints = Some(SwapConstraints {
                 owner_key,
+                rescue_key: "",
                 valid_curve_types,
                 fees: &fees,
             });
@@ -5792,6 +5795,7 @@ mod tests {
         let valid_curve_types = &[CurveType::ConstantProduct];
         let constraints = Some(SwapConstraints {
             owner_key: owner_key_str,
+            rescue_key: "",
             valid_curve_types,
             fees: &fees,
         });
@@ -5927,6 +5931,7 @@ mod tests {
     #[test]
     fn test_rescue_token() {
         let owner_key = Pubkey::new_unique();
+        let rescue_key = Pubkey::new_unique();
         let user_key = Pubkey::new_unique();
         // Fees::unpack always yields the hard-coded FEES, so use those
         let fees = Fees::default();
@@ -5935,9 +5940,11 @@ mod tests {
             calculator: Box::new(ConstantProductCurve {}),
         };
         let owner_key_str = &owner_key.to_string();
+        let rescue_key_str = &rescue_key.to_string();
         let valid_curve_types = &[CurveType::ConstantProduct];
         let constraints = Some(SwapConstraints {
             owner_key: owner_key_str,
+            rescue_key: rescue_key_str,
             valid_curve_types,
             fees: &fees,
         });
@@ -5983,7 +5990,7 @@ mod tests {
         let swap_key = accounts.swap_key;
         let authority_key = accounts.authority_key;
         let ix = |authority: &Pubkey,
-                  owner: &Pubkey,
+                  rescuer: &Pubkey,
                   source: &Pubkey,
                   destination: &Pubkey,
                   amount: u64| {
@@ -5992,7 +5999,7 @@ mod tests {
                 &spl_token::id(),
                 &swap_key,
                 authority,
-                owner,
+                rescuer,
                 source,
                 destination,
                 RescueToken { amount },
@@ -6021,13 +6028,13 @@ mod tests {
             0,
         );
 
-        // signer is not the program owner
+        // signer is not the rescue key
         {
-            let not_owner = Pubkey::new_unique();
+            let not_rescuer = Pubkey::new_unique();
             assert_eq!(
                 Err(SwapError::Unauthorized.into()),
                 do_rescue(
-                    ix(&authority_key, &not_owner, &stray_key, &recipient_key, 1),
+                    ix(&authority_key, &not_rescuer, &stray_key, &recipient_key, 1),
                     &mut accounts.swap_account,
                     &mut stray_account,
                     &mut recipient_account,
@@ -6036,9 +6043,23 @@ mod tests {
             );
         }
 
-        // program owner did not sign
+        // the program owner is not the rescue key, so it cannot rescue
         {
-            let mut instruction = ix(&authority_key, &owner_key, &stray_key, &recipient_key, 1);
+            assert_eq!(
+                Err(SwapError::Unauthorized.into()),
+                do_rescue(
+                    ix(&authority_key, &owner_key, &stray_key, &recipient_key, 1),
+                    &mut accounts.swap_account,
+                    &mut stray_account,
+                    &mut recipient_account,
+                    &constraints,
+                )
+            );
+        }
+
+        // rescue key did not sign
+        {
+            let mut instruction = ix(&authority_key, &rescue_key, &stray_key, &recipient_key, 1);
             instruction.accounts[2].is_signer = false;
             assert_eq!(
                 Err(ProgramError::MissingRequiredSignature),
@@ -6052,12 +6073,12 @@ mod tests {
             );
         }
 
-        // no constraints means no program owner, so rescue is disabled
+        // no constraints means no rescue key, so rescue is disabled
         {
             assert_eq!(
                 Err(SwapError::Unauthorized.into()),
                 do_rescue(
-                    ix(&authority_key, &owner_key, &stray_key, &recipient_key, 1),
+                    ix(&authority_key, &rescue_key, &stray_key, &recipient_key, 1),
                     &mut accounts.swap_account,
                     &mut stray_account,
                     &mut recipient_account,
@@ -6072,7 +6093,7 @@ mod tests {
             assert_eq!(
                 Err(SwapError::InvalidProgramAddress.into()),
                 do_rescue(
-                    ix(&wrong_authority, &owner_key, &stray_key, &recipient_key, 1),
+                    ix(&wrong_authority, &rescue_key, &stray_key, &recipient_key, 1),
                     &mut accounts.swap_account,
                     &mut stray_account,
                     &mut recipient_account,
@@ -6083,7 +6104,7 @@ mod tests {
 
         // wrong token program
         {
-            let mut instruction = ix(&authority_key, &owner_key, &stray_key, &recipient_key, 1);
+            let mut instruction = ix(&authority_key, &rescue_key, &stray_key, &recipient_key, 1);
             instruction.accounts[5].pubkey = Pubkey::new_unique();
             assert_eq!(
                 Err(SwapError::IncorrectTokenProgramId.into()),
@@ -6106,7 +6127,7 @@ mod tests {
             assert_eq!(
                 Err(SwapError::CannotRescueReserve.into()),
                 do_rescue(
-                    ix(&authority_key, &owner_key, &accounts.token_a_key, &user_a_key, 1),
+                    ix(&authority_key, &rescue_key, &accounts.token_a_key, &user_a_key, 1),
                     &mut accounts.swap_account,
                     &mut reserve_a,
                     &mut user_a_account,
@@ -6116,7 +6137,7 @@ mod tests {
             assert_eq!(
                 Err(SwapError::CannotRescueReserve.into()),
                 do_rescue(
-                    ix(&authority_key, &owner_key, &accounts.token_b_key, &user_b_key, 1),
+                    ix(&authority_key, &rescue_key, &accounts.token_b_key, &user_b_key, 1),
                     &mut accounts.swap_account,
                     &mut reserve_b,
                     &mut user_b_account,
@@ -6158,7 +6179,7 @@ mod tests {
                 do_rescue(
                     ix(
                         &authority_key,
-                        &owner_key,
+                        &rescue_key,
                         &delegated_key,
                         &recipient_key,
                         delegated_amount
@@ -6178,7 +6199,7 @@ mod tests {
                 do_rescue(
                     ix(
                         &authority_key,
-                        &owner_key,
+                        &rescue_key,
                         &stray_key,
                         &recipient_key,
                         stray_amount + 1
@@ -6195,7 +6216,7 @@ mod tests {
         {
             let first = 1_000;
             do_rescue(
-                ix(&authority_key, &owner_key, &stray_key, &recipient_key, first),
+                ix(&authority_key, &rescue_key, &stray_key, &recipient_key, first),
                 &mut accounts.swap_account,
                 &mut stray_account,
                 &mut recipient_account,
@@ -6210,7 +6231,7 @@ mod tests {
             do_rescue(
                 ix(
                     &authority_key,
-                    &owner_key,
+                    &rescue_key,
                     &stray_key,
                     &recipient_key,
                     stray_amount - first,
@@ -6247,7 +6268,7 @@ mod tests {
                 0,
             );
             do_rescue(
-                ix(&authority_key, &owner_key, &stray_lp_key, &user_lp_key, lp_amount),
+                ix(&authority_key, &rescue_key, &stray_lp_key, &user_lp_key, lp_amount),
                 &mut accounts.swap_account,
                 &mut stray_lp_account,
                 &mut user_lp_account,
@@ -6809,6 +6830,7 @@ mod tests {
             };
             let constraints = Some(SwapConstraints {
                 owner_key,
+                rescue_key: "",
                 valid_curve_types: &[],
                 fees: &fees,
             });
@@ -6881,6 +6903,7 @@ mod tests {
             };
             let constraints = Some(SwapConstraints {
                 owner_key,
+                rescue_key: "",
                 valid_curve_types: &[],
                 fees: &fees,
             });
