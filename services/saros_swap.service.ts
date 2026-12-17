@@ -1,12 +1,4 @@
 import {
-  INITIALIZE_MINT_SPAN,
-  sendTransaction,
-  SolanaService,
-  TokenProgramInstructionService,
-  TokenProgramService,
-  TOKEN_PROGRAM_ID
-} from '@coin98/solana-support-library';
-import {
   Connection,
   Keypair,
   PublicKey,
@@ -29,6 +21,14 @@ import {
   TRADING_FEE_DENOMINATOR,
   TRADING_FEE_NUMERATOR
 } from './saros_swap_constant';
+import {
+  INITIALIZE_MINT_SPAN,
+  sendTransaction,
+  SolanaService,
+  TokenProgramInstructionService,
+  TokenProgramService,
+  TOKEN_PROGRAM_ID
+} from './support';
 
 export class SarosSwapService {
 

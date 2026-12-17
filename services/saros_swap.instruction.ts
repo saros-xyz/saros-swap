@@ -1,7 +1,3 @@
-import {
-  BorshService,
-  TOKEN_PROGRAM_ID
-} from '@coin98/solana-support-library';
 import * as borsh from '@project-serum/borsh';
 import {
   AccountMeta,
@@ -10,6 +6,10 @@ import {
 } from '@solana/web3.js';
 import BN from 'bn.js';
 import * as BufferLayout from 'buffer-layout';
+import {
+  BorshService,
+  TOKEN_PROGRAM_ID
+} from './support';
 
 export const INITIALIZE_POOL_SPAN = 324;
 

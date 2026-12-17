@@ -1,19 +1,19 @@
 import {
-  SystemProgramService,
-  TokenProgramService
-} from '@coin98/solana-support-library';
-import {
-  SolanaConfigService,
-  TestAccountService,
-  TokenName
-} from '@coin98/solana-support-library/config';
-import {
   Connection,
   Keypair,
   PublicKey
 } from '@solana/web3.js';
 import BN from 'bn.js';
 import { SarosSwapService } from '../services/saros_swap.service';
+import {
+  SystemProgramService,
+  TokenProgramService
+} from '../services/support';
+import {
+  SolanaConfigService,
+  TestAccountService,
+  TokenName
+} from './support';
 
 describe('single_sided_deposit_withdrawal_tests', function() {
 

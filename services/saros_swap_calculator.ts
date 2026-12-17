@@ -1,4 +1,3 @@
-import { TokenProgramService } from '@coin98/solana-support-library';
 import { Connection } from '@solana/web3.js';
 import BN from 'bn.js';
 import { PoolInfo } from './saros_swap.instruction';
@@ -10,6 +9,7 @@ import {
   TRADING_FEE_DENOMINATOR,
   TRADING_FEE_NUMERATOR
 } from './saros_swap_constant';
+import { TokenProgramService } from './support';
 
 const PRECISION_DEFAULT = 1000000000;
 const PRECISION_DEFAULT_BN = new BN(PRECISION_DEFAULT);
