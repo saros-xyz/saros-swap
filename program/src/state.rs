@@ -313,7 +313,8 @@ mod tests {
         assert_eq!(*unpacked.token_a_mint(), TEST_TOKEN_A_MINT);
         assert_eq!(*unpacked.token_b_mint(), TEST_TOKEN_B_MINT);
         assert_eq!(*unpacked.pool_fee_account(), TEST_POOL_FEE_ACCOUNT);
-        assert_eq!(*unpacked.fees(), TEST_FEES);
+        // Stored fees are ignored on unpack in favour of the program-wide FEES.
+        assert_eq!(*unpacked.fees(), Fees::default());
         assert_eq!(*unpacked.swap_curve(), swap_curve);
     }
 
@@ -336,13 +337,15 @@ mod tests {
             token_b_mint: TEST_TOKEN_B_MINT,
             pool_fee_account: TEST_POOL_FEE_ACCOUNT,
             fees: TEST_FEES,
-            swap_curve,
+            swap_curve: swap_curve.clone(),
         };
+        // Stored fees are ignored on unpack in favour of the program-wide FEES.
+        let expected = SwapV1 { fees: Fees::default(), swap_curve, ..swap_info };
 
         let mut packed = [0u8; SwapV1::LEN];
         SwapV1::pack_into_slice(&swap_info, &mut packed);
         let unpacked = SwapV1::unpack(&packed).unwrap();
-        assert_eq!(swap_info, unpacked);
+        assert_eq!(expected, unpacked);
 
         let mut packed = vec![1u8, TEST_BUMP_SEED];
         packed.extend_from_slice(&TEST_TOKEN_PROGRAM_ID.to_bytes());
@@ -363,8 +366,11 @@ mod tests {
         packed.push(TEST_CURVE_TYPE);
         packed.extend_from_slice(&TEST_AMP.to_le_bytes());
         packed.extend_from_slice(&[0u8; 24]);
+        let mut packed_struct = [0u8; SwapV1::LEN];
+        SwapV1::pack_into_slice(&swap_info, &mut packed_struct);
+        assert_eq!(packed_struct.to_vec(), packed);
         let unpacked = SwapV1::unpack(&packed).unwrap();
-        assert_eq!(swap_info, unpacked);
+        assert_eq!(expected, unpacked);
 
         let packed = [0u8; SwapV1::LEN];
         let swap_info: SwapV1 = Default::default();

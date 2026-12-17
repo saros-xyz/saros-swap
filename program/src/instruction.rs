@@ -656,7 +656,7 @@ mod tests {
             curve_type,
             calculator,
         };
-        let check = SwapInstruction::Initialize(Initialize { fees, swap_curve });
+        let check = SwapInstruction::Initialize(Initialize { fees, swap_curve: swap_curve.clone() });
         let packed = check.pack();
         let mut expect = vec![0u8];
         expect.extend_from_slice(&trade_fee_numerator.to_le_bytes());
@@ -671,8 +671,9 @@ mod tests {
         expect.extend_from_slice(&amp.to_le_bytes());
         expect.extend_from_slice(&[0u8; 24]);
         assert_eq!(packed, expect);
+        // Fees in the instruction are ignored on unpack in favour of the program-wide FEES.
         let unpacked = SwapInstruction::unpack(&expect).unwrap();
-        assert_eq!(unpacked, check);
+        assert_eq!(unpacked, SwapInstruction::Initialize(Initialize { fees: Fees::default(), swap_curve }));
     }
 
     #[test]

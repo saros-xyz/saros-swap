@@ -15,6 +15,12 @@ mod entrypoint;
 // Export current sdk types for downstream users building with a different sdk version
 pub use solana_program;
 
+// `localhost` swaps in a test owner/rescue key and re-enables single-sided ops:
+// it must never end up in a deployable build.
+#[cfg(all( feature = "localhost", any(feature = "mainnet", feature = "devnet", feature = "production")
+))]
+compile_error!("the `localhost` feature cannot be combined with `mainnet`, `devnet` or `production`");
+
 #[cfg(feature = "mainnet")]
 solana_program::declare_id!("SSwapUtytfBdBn1b9NUGG6foMVPtcWgpRU32HToDUZr");
 

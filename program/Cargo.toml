@@ -9,6 +9,7 @@ edition = "2018"
 
 [features]
 devnet = []
+localhost = []
 mainnet = []
 no-entrypoint = []
 production = []

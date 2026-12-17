@@ -1428,7 +1428,14 @@ mod tests {
         }
 
         pub fn initialize_swap(&mut self) -> ProgramResult {
-            do_process_instruction(
+            self.initialize_swap_with_constraints(&None)
+        }
+
+        pub fn initialize_swap_with_constraints(
+            &mut self,
+            swap_constraints: &Option<SwapConstraints>,
+        ) -> ProgramResult {
+            do_process_instruction_with_fee_constraints(
                 initialize(
                     &SWAP_PROGRAM_ID,
                     &spl_token::id(),
@@ -1453,6 +1460,7 @@ mod tests {
                     &mut self.pool_token_account,
                     &mut Account::default(),
                 ],
+                swap_constraints,
             )
         }
 
@@ -1942,11 +1950,12 @@ mod tests {
         res
     }
 
+    /// No swap constraints, as upstream; the production ones are checked in test_production_constraints.
     fn do_process_instruction(
         instruction: Instruction,
         accounts: Vec<&mut Account>,
     ) -> ProgramResult {
-        do_process_instruction_with_fee_constraints(instruction, accounts, &SWAP_CONSTRAINTS)
+        do_process_instruction_with_fee_constraints(instruction, accounts, &None)
     }
 
     fn mint_token(
@@ -2730,22 +2739,10 @@ mod tests {
 
         // wrong fee in constraint
         {
-            let trade_fee_numerator = 25;
-            let trade_fee_denominator = 10000;
-            let owner_trade_fee_numerator = 5;
-            let owner_trade_fee_denominator = 10000;
-            let host_fee_numerator = 20;
-            let host_fee_denominator = 100;
-            let fees = Fees {
-                trade_fee_numerator,
-                trade_fee_denominator,
-                owner_trade_fee_numerator,
-                owner_trade_fee_denominator,
-                owner_withdraw_fee_numerator,
-                owner_withdraw_fee_denominator,
-                host_fee_numerator,
-                host_fee_denominator,
-            };
+            // Initialize fees are ignored for FEES, so a constraint above FEES must fail.
+            let fees = Fees::default();
+            let mut constraint_fees = fees.clone();
+            constraint_fees.trade_fee_numerator += 1;
             let curve = ConstantProductCurve {};
             let swap_curve = SwapCurve {
                 curve_type: CurveType::ConstantProduct,
@@ -2757,13 +2754,11 @@ mod tests {
                 owner_key,
                 rescue_key: "",
                 valid_curve_types,
-                fees: &fees,
+                fees: &constraint_fees,
             });
-            let mut bad_fees = fees.clone();
-            bad_fees.trade_fee_numerator = trade_fee_numerator - 1;
             let mut accounts = SwapAccountInfo::new(
                 &user_key,
-                bad_fees,
+                fees,
                 swap_curve,
                 token_a_amount,
                 token_b_amount,
@@ -2802,22 +2797,7 @@ mod tests {
 
         // create valid swap with constraints
         {
-            let trade_fee_numerator = 25;
-            let trade_fee_denominator = 10000;
-            let owner_trade_fee_numerator = 5;
-            let owner_trade_fee_denominator = 10000;
-            let host_fee_numerator = 20;
-            let host_fee_denominator = 100;
-            let fees = Fees {
-                trade_fee_numerator,
-                trade_fee_denominator,
-                owner_trade_fee_numerator,
-                owner_trade_fee_denominator,
-                owner_withdraw_fee_numerator,
-                owner_withdraw_fee_denominator,
-                host_fee_numerator,
-                host_fee_denominator,
-            };
+            let fees = Fees::default();
             let curve = ConstantProductCurve {};
             let swap_curve = SwapCurve {
                 curve_type: CurveType::ConstantProduct,
@@ -2888,6 +2868,9 @@ mod tests {
         assert_eq!(*swap_state.token_a_mint(), accounts.token_a_mint_key);
         assert_eq!(*swap_state.token_b_mint(), accounts.token_b_mint_key);
         assert_eq!(*swap_state.pool_fee_account(), accounts.pool_fee_key);
+        // The pool was initialized with custom fees, but the program always uses FEES.
+        assert_ne!(accounts.fees, Fees::default());
+        assert_eq!(*swap_state.fees(), Fees::default());
         let token_a = spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
         assert_eq!(token_a.amount, token_a_amount);
         let token_b = spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
@@ -2896,6 +2879,75 @@ mod tests {
             spl_token::state::Account::unpack(&accounts.pool_token_account.data).unwrap();
         let pool_mint = spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
         assert_eq!(pool_mint.supply, pool_account.amount);
+    }
+
+    #[test]
+    fn test_production_constraints() {
+        let constraints = SWAP_CONSTRAINTS;
+        let production = constraints.as_ref().expect("production constraints are always enabled");
+        let owner_key: Pubkey = production.owner_key.parse().unwrap();
+        let _rescue_key: Pubkey = production.rescue_key.parse().unwrap();
+        // Initialize always carries FEES, so any other constraint fees would reject every pool.
+        assert_eq!(production.fees, &Fees::default());
+
+        let token_a_amount = 1000;
+        let token_b_amount = 2000;
+        let constant_product = || SwapCurve {
+            curve_type: CurveType::ConstantProduct,
+            calculator: Box::new(ConstantProductCurve {}),
+        };
+
+        // fee account not owned by the program owner
+        {
+            let mut accounts = SwapAccountInfo::new(
+                &Pubkey::new_unique(),
+                Fees::default(),
+                constant_product(),
+                token_a_amount,
+                token_b_amount,
+            );
+            assert_eq!(
+                Err(SwapError::InvalidOwner.into()),
+                accounts.initialize_swap_with_constraints(&constraints)
+            );
+        }
+
+        // curve type not allowed in production
+        {
+            let swap_curve = SwapCurve {
+                curve_type: CurveType::Offset,
+                calculator: Box::new(OffsetCurve { token_b_offset: 10 }),
+            };
+            let mut accounts = SwapAccountInfo::new(
+                &owner_key,
+                Fees::default(),
+                swap_curve,
+                token_a_amount,
+                token_b_amount,
+            );
+            assert_eq!(
+                Err(SwapError::UnsupportedCurveType.into()),
+                accounts.initialize_swap_with_constraints(&constraints)
+            );
+        }
+
+        // valid: fee account owned by the program owner, allowed curves
+        for swap_curve in [
+            constant_product(),
+            SwapCurve {
+                curve_type: CurveType::ConstantPrice,
+                calculator: Box::new(ConstantPriceCurve { token_b_price: 2 }),
+            },
+        ] {
+            let mut accounts = SwapAccountInfo::new(
+                &owner_key,
+                Fees::default(),
+                swap_curve,
+                token_a_amount,
+                token_b_amount,
+            );
+            accounts.initialize_swap_with_constraints(&constraints).unwrap();
+        }
     }
 
     #[test]
@@ -3514,25 +3566,8 @@ mod tests {
     #[test]
     fn test_withdraw() {
         let user_key = Pubkey::new_unique();
-        let trade_fee_numerator = 1;
-        let trade_fee_denominator = 2;
-        let owner_trade_fee_numerator = 1;
-        let owner_trade_fee_denominator = 10;
-        let owner_withdraw_fee_numerator = 1;
-        let owner_withdraw_fee_denominator = 5;
-        let host_fee_numerator = 7;
-        let host_fee_denominator = 100;
-
-        let fees = Fees {
-            trade_fee_numerator,
-            trade_fee_denominator,
-            owner_trade_fee_numerator,
-            owner_trade_fee_denominator,
-            owner_withdraw_fee_numerator,
-            owner_withdraw_fee_denominator,
-            host_fee_numerator,
-            host_fee_denominator,
-        };
+        // Pools always use the program-wide FEES (no owner withdraw fee).
+        let fees = Fees::default();
 
         let token_a_amount = 1000;
         let token_b_amount = 2000;
@@ -4192,6 +4227,9 @@ mod tests {
                 initial_b,
                 initial_pool.try_into().unwrap(),
             );
+            // Read the pool state before the withdrawal, as the processor does.
+            let pool_mint =
+                spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
 
             accounts
                 .withdraw_all_token_types(
@@ -4212,8 +4250,6 @@ mod tests {
                 spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
             let swap_token_b =
                 spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
-            let pool_mint =
-                spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
             let withdraw_fee = accounts.fees.owner_withdraw_fee(withdraw_amount).unwrap();
             let results = accounts
                 .swap_curve
@@ -4221,8 +4257,8 @@ mod tests {
                 .pool_tokens_to_trading_tokens(
                     withdraw_amount - withdraw_fee,
                     pool_mint.supply.try_into().unwrap(),
-                    swap_token_a.amount.try_into().unwrap(),
-                    swap_token_b.amount.try_into().unwrap(),
+                    token_a_amount.try_into().unwrap(),
+                    token_b_amount.try_into().unwrap(),
                     RoundDirection::Floor,
                 )
                 .unwrap();
@@ -4268,10 +4304,38 @@ mod tests {
                 mut _pool_account,
             ) = accounts.setup_token_accounts(&user_key, &withdrawer_key, 0, 0, 0);
 
+            // FEES has no withdraw fee, so the fee account is empty: seed it with pool tokens.
+            do_process_instruction(
+                mint_to(
+                    &spl_token::id(),
+                    &accounts.pool_mint_key,
+                    &accounts.pool_fee_key,
+                    &accounts.authority_key,
+                    &[],
+                    withdraw_amount.try_into().unwrap(),
+                )
+                .unwrap(),
+                vec![
+                    &mut accounts.pool_mint_account,
+                    &mut accounts.pool_fee_account,
+                    &mut Account::default(),
+                ],
+            )
+            .unwrap();
+
             let pool_fee_key = accounts.pool_fee_key;
             let mut pool_fee_account = accounts.pool_fee_account.clone();
             let fee_account = spl_token::state::Account::unpack(&pool_fee_account.data).unwrap();
             let pool_fee_amount = fee_account.amount;
+            assert!(pool_fee_amount > 0);
+
+            // Read the pool state before the withdrawal, as the processor does.
+            let swap_token_a =
+                spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+            let swap_token_b =
+                spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
+            let pool_mint =
+                spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
 
             accounts
                 .withdraw_all_token_types(
@@ -4288,12 +4352,6 @@ mod tests {
                 )
                 .unwrap();
 
-            let swap_token_a =
-                spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
-            let swap_token_b =
-                spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
-            let pool_mint =
-                spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
             let results = accounts
                 .swap_curve
                 .calculator
@@ -4318,29 +4376,84 @@ mod tests {
         }
     }
 
+    /// Single-sided ops are disabled outside the `localhost` feature: they succeed but move no tokens.
+    #[cfg(not(feature = "localhost"))]
     #[test]
+    fn test_single_sided_ops_disabled() {
+        fn balances(accounts: &SwapAccountInfo, token: &Account, pool: &Account) -> [u64; 5] {
+            let amount = |a: &Account| spl_token::state::Account::unpack(&a.data).unwrap().amount;
+            [
+                amount(&accounts.token_a_account),
+                amount(&accounts.token_b_account),
+                spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap().supply,
+                amount(token),
+                amount(pool),
+            ]
+        }
+
+        let user_key = Pubkey::new_unique();
+        let depositor_key = Pubkey::new_unique();
+        let token_a_amount = 1000;
+        let token_b_amount = 9000;
+        let swap_curve = SwapCurve {
+            curve_type: CurveType::ConstantProduct,
+            calculator: Box::new(ConstantProductCurve {}),
+        };
+        let mut accounts = SwapAccountInfo::new(
+            &user_key,
+            Fees::default(),
+            swap_curve,
+            token_a_amount,
+            token_b_amount,
+        );
+        accounts.initialize_swap().unwrap();
+
+        let deposit_a = token_a_amount / 10;
+        let pool_amount: u64 = (accounts.swap_curve.calculator.new_pool_supply() / 10).try_into().unwrap();
+        let (
+            token_a_key,
+            mut token_a_account,
+            _token_b_key,
+            _token_b_account,
+            pool_key,
+            mut pool_account,
+        ) = accounts.setup_token_accounts(&user_key, &depositor_key, deposit_a, 0, pool_amount);
+        let before = balances(&accounts, &token_a_account, &pool_account);
+
+        accounts
+            .deposit_single_token_type_exact_amount_in(
+                &depositor_key,
+                &token_a_key,
+                &mut token_a_account,
+                &pool_key,
+                &mut pool_account,
+                deposit_a,
+                0,
+            )
+            .unwrap();
+        assert_eq!(balances(&accounts, &token_a_account, &pool_account), before);
+
+        accounts
+            .withdraw_single_token_type_exact_amount_out(
+                &depositor_key,
+                &pool_key,
+                &mut pool_account,
+                &token_a_key,
+                &mut token_a_account,
+                deposit_a / 2,
+                pool_amount,
+            )
+            .unwrap();
+        assert_eq!(balances(&accounts, &token_a_account, &pool_account), before);
+    }
+
+    #[test]
+    #[cfg_attr(not(feature = "localhost"), ignore = "single-sided ops need the localhost feature")]
     fn test_deposit_one_exact_in() {
         let user_key = Pubkey::new_unique();
         let depositor_key = Pubkey::new_unique();
-        let trade_fee_numerator = 1;
-        let trade_fee_denominator = 2;
-        let owner_trade_fee_numerator = 1;
-        let owner_trade_fee_denominator = 10;
-        let owner_withdraw_fee_numerator = 1;
-        let owner_withdraw_fee_denominator = 5;
-        let host_fee_numerator = 20;
-        let host_fee_denominator = 100;
-
-        let fees = Fees {
-            trade_fee_numerator,
-            trade_fee_denominator,
-            owner_trade_fee_numerator,
-            owner_trade_fee_denominator,
-            owner_withdraw_fee_numerator,
-            owner_withdraw_fee_denominator,
-            host_fee_numerator,
-            host_fee_denominator,
-        };
+        // Pools always use the program-wide FEES.
+        let fees = Fees::default();
 
         let token_a_amount = 1000;
         let token_b_amount = 9000;
@@ -4832,27 +4945,11 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "localhost"), ignore = "single-sided ops need the localhost feature")]
     fn test_withdraw_one_exact_out() {
         let user_key = Pubkey::new_unique();
-        let trade_fee_numerator = 1;
-        let trade_fee_denominator = 2;
-        let owner_trade_fee_numerator = 1;
-        let owner_trade_fee_denominator = 10;
-        let owner_withdraw_fee_numerator = 1;
-        let owner_withdraw_fee_denominator = 5;
-        let host_fee_numerator = 7;
-        let host_fee_denominator = 100;
-
-        let fees = Fees {
-            trade_fee_numerator,
-            trade_fee_denominator,
-            owner_trade_fee_numerator,
-            owner_trade_fee_denominator,
-            owner_withdraw_fee_numerator,
-            owner_withdraw_fee_denominator,
-            host_fee_numerator,
-            host_fee_denominator,
-        };
+        // Pools always use the program-wide FEES (no owner withdraw fee).
+        let fees = Fees::default();
 
         let token_a_amount = 100_000;
         let token_b_amount = 200_000;
@@ -5448,11 +5545,31 @@ mod tests {
                 _pool_account,
             ) = accounts.setup_token_accounts(&user_key, &withdrawer_key, initial_a, initial_b, 0);
 
+            // FEES has no withdraw fee, so the fee account is empty: seed it with pool tokens.
+            do_process_instruction(
+                mint_to(
+                    &spl_token::id(),
+                    &accounts.pool_mint_key,
+                    &accounts.pool_fee_key,
+                    &accounts.authority_key,
+                    &[],
+                    maximum_pool_token_amount,
+                )
+                .unwrap(),
+                vec![
+                    &mut accounts.pool_mint_account,
+                    &mut accounts.pool_fee_account,
+                    &mut Account::default(),
+                ],
+            )
+            .unwrap();
+
             let fee_a_amount = 2;
             let pool_fee_key = accounts.pool_fee_key;
             let mut pool_fee_account = accounts.pool_fee_account.clone();
             let fee_account = spl_token::state::Account::unpack(&pool_fee_account.data).unwrap();
             let pool_fee_amount = fee_account.amount;
+            assert!(pool_fee_amount > 0);
 
             let swap_token_a =
                 spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
@@ -5480,12 +5597,13 @@ mod tests {
     }
 
     fn check_valid_swap_curve(
-        fees: Fees,
         curve_type: CurveType,
         calculator: Box<dyn CurveCalculator>,
         token_a_amount: u64,
         token_b_amount: u64,
     ) {
+        // Every pool uses the program-wide FEES, whatever Initialize asks for.
+        let fees = Fees::default();
         let user_key = Pubkey::new_unique();
         let swapper_key = Pubkey::new_unique();
 
@@ -5660,130 +5778,46 @@ mod tests {
     }
 
     #[test]
-    fn test_valid_swap_curves_all_fees() {
-        // All fees
-        let trade_fee_numerator = 1;
-        let trade_fee_denominator = 10;
-        let owner_trade_fee_numerator = 1;
-        let owner_trade_fee_denominator = 30;
-        let owner_withdraw_fee_numerator = 1;
-        let owner_withdraw_fee_denominator = 30;
-        let host_fee_numerator = 20;
-        let host_fee_denominator = 100;
-        let fees = Fees {
-            trade_fee_numerator,
-            trade_fee_denominator,
-            owner_trade_fee_numerator,
-            owner_trade_fee_denominator,
-            owner_withdraw_fee_numerator,
-            owner_withdraw_fee_denominator,
-            host_fee_numerator,
-            host_fee_denominator,
-        };
-
+    fn test_valid_swap_curves() {
+        // Pools always use FEES, so per-pool fee schedules such as "trade fee only" can't be tested.
         let token_a_amount = 10_000_000_000;
         let token_b_amount = 50_000_000_000;
 
         check_valid_swap_curve(
-            fees.clone(),
             CurveType::ConstantProduct,
             Box::new(ConstantProductCurve {}),
             token_a_amount,
             token_b_amount,
         );
-        let token_b_price = 1;
-        check_valid_swap_curve(
-            fees.clone(),
-            CurveType::ConstantPrice,
-            Box::new(ConstantPriceCurve { token_b_price }),
-            token_a_amount,
-            token_b_amount,
-        );
-        let token_b_offset = 10_000_000_000;
-        check_valid_swap_curve(
-            fees,
-            CurveType::Offset,
-            Box::new(OffsetCurve { token_b_offset }),
-            token_a_amount,
-            token_b_amount,
-        );
-    }
-
-    #[test]
-    fn test_valid_swap_curves_trade_fee_only() {
-        let trade_fee_numerator = 1;
-        let trade_fee_denominator = 10;
-        let owner_trade_fee_numerator = 0;
-        let owner_trade_fee_denominator = 0;
-        let owner_withdraw_fee_numerator = 0;
-        let owner_withdraw_fee_denominator = 0;
-        let host_fee_numerator = 0;
-        let host_fee_denominator = 0;
-        let fees = Fees {
-            trade_fee_numerator,
-            trade_fee_denominator,
-            owner_trade_fee_numerator,
-            owner_trade_fee_denominator,
-            owner_withdraw_fee_numerator,
-            owner_withdraw_fee_denominator,
-            host_fee_numerator,
-            host_fee_denominator,
-        };
-
-        let token_a_amount = 10_000_000_000;
-        let token_b_amount = 50_000_000_000;
-
-        check_valid_swap_curve(
-            fees.clone(),
-            CurveType::ConstantProduct,
-            Box::new(ConstantProductCurve {}),
-            token_a_amount,
-            token_b_amount,
-        );
-        let token_b_price = 10_000;
-        check_valid_swap_curve(
-            fees.clone(),
-            CurveType::ConstantPrice,
-            Box::new(ConstantPriceCurve { token_b_price }),
-            token_a_amount,
-            token_b_amount / token_b_price,
-        );
-        let token_b_offset = 1;
-        check_valid_swap_curve(
-            fees,
-            CurveType::Offset,
-            Box::new(OffsetCurve { token_b_offset }),
-            token_a_amount,
-            token_b_amount,
-        );
+        for token_b_price in [1, 10_000] {
+            check_valid_swap_curve(
+                CurveType::ConstantPrice,
+                Box::new(ConstantPriceCurve { token_b_price }),
+                token_a_amount,
+                token_b_amount / token_b_price,
+            );
+        }
+        for token_b_offset in [1, 10_000_000_000] {
+            check_valid_swap_curve(
+                CurveType::Offset,
+                Box::new(OffsetCurve { token_b_offset }),
+                token_a_amount,
+                token_b_amount,
+            );
+        }
     }
 
     #[test]
     fn test_valid_swap_with_fee_constraints() {
         let owner_key = Pubkey::new_unique();
 
-        let trade_fee_numerator = 1;
-        let trade_fee_denominator = 10;
-        let owner_trade_fee_numerator = 1;
-        let owner_trade_fee_denominator = 30;
-        let owner_withdraw_fee_numerator = 1;
-        let owner_withdraw_fee_denominator = 30;
-        let host_fee_numerator = 10;
-        let host_fee_denominator = 100;
-
         let token_a_amount = 1_000_000;
         let token_b_amount = 5_000_000;
 
-        let fees = Fees {
-            trade_fee_numerator,
-            trade_fee_denominator,
-            owner_trade_fee_numerator,
-            owner_trade_fee_denominator,
-            owner_withdraw_fee_numerator,
-            owner_withdraw_fee_denominator,
-            host_fee_numerator,
-            host_fee_denominator,
-        };
+        // Pools always use the program-wide FEES, so constrain on those.
+        let fees = Fees::default();
+        let host_fee_numerator = fees.host_fee_numerator;
+        let host_fee_denominator = fees.host_fee_denominator;
 
         let curve = ConstantProductCurve {};
         let swap_curve = SwapCurve {
