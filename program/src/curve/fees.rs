@@ -206,19 +206,21 @@ mod tests {
 
         let mut packed = [0u8; Fees::LEN];
         Pack::pack_into_slice(&fees, &mut packed[..]);
-        let unpacked = Fees::unpack_from_slice(&packed).unwrap();
-        assert_eq!(fees, unpacked);
 
-        let mut packed = vec![];
-        packed.extend_from_slice(&trade_fee_numerator.to_le_bytes());
-        packed.extend_from_slice(&trade_fee_denominator.to_le_bytes());
-        packed.extend_from_slice(&owner_trade_fee_numerator.to_le_bytes());
-        packed.extend_from_slice(&owner_trade_fee_denominator.to_le_bytes());
-        packed.extend_from_slice(&owner_withdraw_fee_numerator.to_le_bytes());
-        packed.extend_from_slice(&owner_withdraw_fee_denominator.to_le_bytes());
-        packed.extend_from_slice(&host_fee_numerator.to_le_bytes());
-        packed.extend_from_slice(&host_fee_denominator.to_le_bytes());
+        let mut expect = vec![];
+        expect.extend_from_slice(&trade_fee_numerator.to_le_bytes());
+        expect.extend_from_slice(&trade_fee_denominator.to_le_bytes());
+        expect.extend_from_slice(&owner_trade_fee_numerator.to_le_bytes());
+        expect.extend_from_slice(&owner_trade_fee_denominator.to_le_bytes());
+        expect.extend_from_slice(&owner_withdraw_fee_numerator.to_le_bytes());
+        expect.extend_from_slice(&owner_withdraw_fee_denominator.to_le_bytes());
+        expect.extend_from_slice(&host_fee_numerator.to_le_bytes());
+        expect.extend_from_slice(&host_fee_denominator.to_le_bytes());
+        assert_eq!(packed.to_vec(), expect);
+
+        // Stored fees are ignored: unpacking always yields the program-wide FEES.
         let unpacked = Fees::unpack_from_slice(&packed).unwrap();
-        assert_eq!(fees, unpacked);
+        assert_eq!(unpacked, *FEES);
+        assert_ne!(unpacked, fees);
     }
 }

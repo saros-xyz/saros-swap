@@ -8,7 +8,7 @@
   "homepage": "https://saros.finance",
   "scripts": {
     "build": "cargo build-bpf --features production",
-    "build:localhost": "cargo build-bpf --features localhost",
+    "build:localhost": "cargo build-bpf",
     "deploy": "solana program deploy ./target/deploy/saros_swap.so --program-id ./tests/saros_swap.keypair.json --url localhost",
     "test": "ts-mocha -p ./tsconfig.mocha.json ./tests/*.spec.ts --timeout 60000"
   },

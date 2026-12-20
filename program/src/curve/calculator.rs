@@ -546,6 +546,7 @@ pub mod test {
     }
 
     prop_compose! {
+        /// Strategy yielding a `total` and an `intermediate` in `1..total`
         pub fn total_and_intermediate()(total in 1..u64::MAX)
                         (intermediate in 1..total, total in Just(total))
                         -> (u64, u64) {

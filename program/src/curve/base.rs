@@ -436,7 +436,17 @@ mod tests {
         let swap_destination_amount: u128 = 50_000;
         let source_amount: u128 = 100;
         let curve = ConstantProductCurve::default();
-        let fees = Fees::default();
+        // `Fees::default()` is the non-zero program-wide `FEES`, so build an explicitly fee-free schedule.
+        let fees = Fees {
+            trade_fee_numerator: 0,
+            trade_fee_denominator: 0,
+            owner_trade_fee_numerator: 0,
+            owner_trade_fee_denominator: 0,
+            owner_withdraw_fee_numerator: 0,
+            owner_withdraw_fee_denominator: 0,
+            host_fee_numerator: 0,
+            host_fee_denominator: 0,
+        };
         let swap_curve = SwapCurve {
             curve_type: CurveType::ConstantProduct,
             calculator: Box::new(curve),
