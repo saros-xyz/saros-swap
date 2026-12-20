@@ -12,7 +12,7 @@ use {
         program_error::ProgramError,
         program_pack::{IsInitialized, Pack, Sealed},
     },
-    spl_math::{checked_ceil_div::CheckedCeilDiv, precise_number::PreciseNumber}, std::fmt::Error,
+    crate::math::{checked_ceil_div::CheckedCeilDiv, precise_number::PreciseNumber}, std::fmt::Error,
 };
 
 /// ConstantProductCurve struct implementing CurveCalculator

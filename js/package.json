@@ -36,7 +36,7 @@
     "lint:fix": "npm run pretty:fix && eslint . --fix",
     "generate:flow": "flowgen dist/index.d.ts -o dist/module.flow.js",
     "lint:watch": "watch 'npm run lint:fix' . --wait=1",
-    "build:program": "cargo build-bpf --manifest-path ../program/Cargo.toml",
+    "build:program": "cargo build-sbf --manifest-path ../program/Cargo.toml --arch v3",
     "cluster:localnet": "rm -f .env",
     "cluster:devnet": "cp cluster-devnet.env .env",
     "cluster:testnet": "cp cluster-testnet.env .env",

@@ -61,6 +61,29 @@ Before Dec 2026 the curve could pay out more than requested: with 10 source and 
 | no `mainnet` | Selects the non-mainnet program ID and the test owner key. Single-sided ops are enabled. `npm run build` and `npm run build:localhost` both make this build. |
 | `production` | Declared, no effect (see 2). |
 
+## Building
+
+The program is built as SBPF v3. Once SIMD-0500 is active, a cluster rejects deployments and upgrades of programs built for older bytecode versions, and the Agave 4.5 CLI already refuses to deploy them.
+
+You need:
+
+- `cargo-build-sbf` 4.2 or later. The Solana CLI no longer ships it: install it with `cargo install cargo-build-sbf --locked`. Building it needs the OpenSSL headers (`libssl-dev` on Ubuntu).
+- platform-tools v1.58, pinned under `[package.metadata.solana]` in [program/Cargo.toml](program/Cargo.toml). `cargo-build-sbf` downloads it on the first build.
+
+| Command | Builds |
+| --- | --- |
+| `npm run build` | `production` (no effect, see 2), non-mainnet program ID |
+| `npm run build:localhost` | No features, for `npm test`. Same program as `npm run build`. |
+| `cargo build-sbf --manifest-path program/Cargo.toml --arch v3 --features mainnet,production` | Mainnet program ID, for deployment |
+
+Pass `--manifest-path program/Cargo.toml` when you call `cargo build-sbf` yourself. Without it, run from the repository root, it also tries to build the `sim` test helper for SBF, and fails.
+
+To check the output, run `readelf -h target/deploy/saros_swap.so | grep Flags`. An SBPF v3 build prints `Flags: 0x3, CPU Version: 3`.
+
+The program uses the Solana SDK 3.x crates (`solana-program` 6, `spl-token-interface` 2). `spl-math` has no release for them, so the modules the curves use (`checked_ceil_div`, `precise_number`, `uint`) are copied unchanged from `spl-math` 0.1.0 into [program/src/math](program/src/math), with `uint` kept on 0.8 as before. Pool math is unchanged.
+
+The token metadata CPI (`InitializeMetadata`) serializes its `CreateMetadataAccountsV3` arguments with `borsh` 1.x, the version the SDK's `Pubkey` implements. It used `borsh` 0.9 before; the instruction data is byte-for-byte the same.
+
 ## Rust unit tests
 
 The project's main coverage is the TypeScript integration suite (`npm test`). The Rust unit tests come from upstream and had not been updated for the changes above: 19 of 75 tests failed. They have since been adapted to the program's actual behaviour.
@@ -71,7 +94,7 @@ Run them from the repository root:
 cargo test
 ```
 
-Expected result: 77 passed.
+Expected result: 84 passed. 7 of these test the math module ported from `spl-math`.
 
 To run them as a mainnet build:
 
@@ -79,7 +102,7 @@ To run them as a mainnet build:
 cargo test --features mainnet
 ```
 
-Expected result: 76 passed, 2 ignored (the two single-sided tests are ignored, and `test_single_sided_ops_disabled` runs).
+Expected result: 83 passed, 2 ignored (the two single-sided tests are ignored, and `test_single_sided_ops_disabled` runs).
 
 How the tests were adapted:
 

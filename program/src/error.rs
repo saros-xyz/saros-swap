@@ -1,7 +1,9 @@
 //! Error types
 
 use num_derive::FromPrimitive;
-use solana_program::{decode_error::DecodeError, program_error::ProgramError};
+use num_traits::FromPrimitive;
+use solana_program::program_error::ProgramError;
+use std::convert::TryFrom;
 use thiserror::Error;
 
 /// Errors that may be returned by the TokenSwap program.
@@ -111,8 +113,12 @@ impl From<SwapError> for ProgramError {
         ProgramError::Custom(e as u32)
     }
 }
-impl<T> DecodeError<T> for SwapError {
-    fn type_of() -> &'static str {
-        "Swap Error"
+/// Maps a `ProgramError::Custom` code back to its `SwapError`, as
+/// `ProgramError::to_str` needs to log it.
+impl TryFrom<u32> for SwapError {
+    type Error = ProgramError;
+
+    fn try_from(code: u32) -> Result<Self, Self::Error> {
+        SwapError::from_u32(code).ok_or(ProgramError::InvalidArgument)
     }
 }
