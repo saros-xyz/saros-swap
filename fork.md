@@ -63,6 +63,14 @@ Before Dec 2026 the curve could pay out more than requested: with 10 source and 
 - The pool's token A and token B accounts are never accepted as the source, so pool liquidity can't be moved. Any other token account the authority owns can be, including one holding the pool's own LP token.
 - The authority must own the source account. Being only its delegate is not enough.
 
+### 6. The swap authority never signs for the user
+
+`Swap`, `SwapExactOut`, both deposits and both withdrawals move the user's tokens with `user_token_transfer` and `user_token_burn` ([processor.rs](program/src/processor.rs)). These use `invoke`, so the user transfer authority must sign the transaction itself.
+
+Before Dec 2026 these calls used `invoke_signed` with the swap authority's seeds, as upstream does, and nothing checked that the user transfer authority was not the swap authority. Anyone could pass the swap authority as the user transfer authority and spend tokens of the pool's mints (token A, token B or the LP token) from any account the swap authority owned or was a delegate of. For example, they could swap stray token A sent to the authority, or withdraw against stray LP tokens. The pool's token A and B accounts were never exposed: they can't be the user's account in these instructions. `test_swap_authority_cannot_be_user_transfer_authority` checks all six instructions.
+
+`token_transfer`, which signs with the swap authority's seeds, is now used only for transfers out of the pool's token A and B accounts and for `RescueToken`.
+
 ## Build features
 
 | Feature | Effect |
@@ -104,7 +112,7 @@ Run them from the repository root:
 cargo test
 ```
 
-Expected result: 86 passed. 7 of these test the math module ported from `spl-math`.
+Expected result: 87 passed. 7 of these test the math module ported from `spl-math`.
 
 To run them as a mainnet build:
 
@@ -112,7 +120,7 @@ To run them as a mainnet build:
 cargo test --features mainnet
 ```
 
-Expected result: 85 passed, 2 ignored (the two single-sided tests are ignored, and `test_single_sided_ops_disabled` runs).
+Expected result: 86 passed, 2 ignored (the two single-sided tests are ignored, and `test_single_sided_ops_disabled` runs).
 
 How the tests were adapted:
 

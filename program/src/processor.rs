@@ -28,7 +28,7 @@ use solana_program::{
     account_info::{next_account_info, AccountInfo},
     entrypoint::ProgramResult,
     msg,
-    program::invoke_signed,
+    program::{invoke, invoke_signed},
     program_error::ProgramError,
     program_option::COption,
     program_pack::Pack,
@@ -81,34 +81,27 @@ impl Processor {
             .or(Err(SwapError::InvalidProgramAddress))
     }
 
-    /// Issue a spl_token `Burn` instruction.
-    pub fn token_burn<'a>(
-        swap: &Pubkey,
+    /// Issue a spl_token `Burn` instruction for the user.
+    ///
+    /// The user transfer authority must sign the transaction itself: this never
+    /// signs with the swap authority's seeds. See [Self::user_token_transfer].
+    pub fn user_token_burn<'a>(
         token_program: AccountInfo<'a>,
         burn_account: AccountInfo<'a>,
         mint: AccountInfo<'a>,
-        authority: AccountInfo<'a>,
-        bump_seed: u8,
+        user_transfer_authority: AccountInfo<'a>,
         amount: u64,
     ) -> Result<(), ProgramError> {
-        let swap_bytes = swap.to_bytes();
-        let authority_signature_seeds = [&swap_bytes[..32], &[bump_seed]];
-        let signers = &[&authority_signature_seeds[..]];
-
         let ix = spl_token_interface::instruction::burn(
             token_program.key,
             burn_account.key,
             mint.key,
-            authority.key,
+            user_transfer_authority.key,
             &[],
             amount,
         )?;
 
-        invoke_signed(
-            &ix,
-            &[burn_account, mint, authority, token_program],
-            signers,
-        )
+        invoke(&ix, &[burn_account, mint, user_transfer_authority, token_program])
     }
 
     /// Issue a spl_token `MintTo` instruction.
@@ -136,7 +129,34 @@ impl Processor {
         invoke_signed(&ix, &[mint, destination, authority, token_program], signers)
     }
 
-    /// Issue a spl_token `Transfer` instruction.
+    /// Issue a spl_token `Transfer` instruction for the user.
+    ///
+    /// The user transfer authority must sign the transaction itself: this never
+    /// signs with the swap authority's seeds. If it did, anyone could pass the
+    /// swap authority as the user transfer authority and spend tokens from any
+    /// account the swap authority owns or is a delegate of.
+    pub fn user_token_transfer<'a>(
+        token_program: AccountInfo<'a>,
+        source: AccountInfo<'a>,
+        destination: AccountInfo<'a>,
+        user_transfer_authority: AccountInfo<'a>,
+        amount: u64,
+    ) -> Result<(), ProgramError> {
+        let ix = spl_token_interface::instruction::transfer(
+            token_program.key,
+            source.key,
+            destination.key,
+            user_transfer_authority.key,
+            &[],
+            amount,
+        )?;
+        invoke(&ix, &[source, destination, user_transfer_authority, token_program])
+    }
+
+    /// Issue a spl_token `Transfer` instruction signed by the swap authority.
+    ///
+    /// Only for moving tokens out of accounts the swap authority owns: the
+    /// pool's token A / B accounts, and the stray accounts of `RescueToken`.
     pub fn token_transfer<'a>(
         swap: &Pubkey,
         token_program: AccountInfo<'a>,
@@ -431,13 +451,11 @@ impl Processor {
             ),
         };
 
-        Self::token_transfer(
-            swap_info.key,
+        Self::user_token_transfer(
             token_program_info.clone(),
             source_info.clone(),
             swap_source_info.clone(),
             user_transfer_authority_info.clone(),
-            token_swap.bump_seed(),
             to_u64(result.source_amount_swapped)?,
         )?;
 
@@ -600,13 +618,11 @@ impl Processor {
             ),
         };
 
-        Self::token_transfer(
-            swap_info.key,
+        Self::user_token_transfer(
             token_program_info.clone(),
             source_info.clone(),
             swap_source_info.clone(),
             user_transfer_authority_info.clone(),
-            token_swap.bump_seed(),
             to_u64(result.source_amount_swapped)?,
         )?;
 
@@ -750,22 +766,18 @@ impl Processor {
 
         let pool_token_amount = to_u64(pool_token_amount)?;
 
-        Self::token_transfer(
-            swap_info.key,
+        Self::user_token_transfer(
             token_program_info.clone(),
             source_a_info.clone(),
             token_a_info.clone(),
             user_transfer_authority_info.clone(),
-            token_swap.bump_seed(),
             token_a_amount,
         )?;
-        Self::token_transfer(
-            swap_info.key,
+        Self::user_token_transfer(
             token_program_info.clone(),
             source_b_info.clone(),
             token_b_info.clone(),
             user_transfer_authority_info.clone(),
-            token_swap.bump_seed(),
             token_b_amount,
         )?;
         Self::token_mint_to(
@@ -863,23 +875,19 @@ impl Processor {
         }
 
         if withdraw_fee > 0 {
-            Self::token_transfer(
-                swap_info.key,
+            Self::user_token_transfer(
                 token_program_info.clone(),
                 source_info.clone(),
                 pool_fee_account_info.clone(),
                 user_transfer_authority_info.clone(),
-                token_swap.bump_seed(),
                 to_u64(withdraw_fee)?,
             )?;
         }
-        Self::token_burn(
-            swap_info.key,
+        Self::user_token_burn(
             token_program_info.clone(),
             source_info.clone(),
             pool_mint_info.clone(),
             user_transfer_authority_info.clone(),
-            token_swap.bump_seed(),
             to_u64(pool_token_amount)?,
         )?;
 
@@ -1005,24 +1013,20 @@ impl Processor {
 
         match trade_direction {
             TradeDirection::AtoB => {
-                Self::token_transfer(
-                    swap_info.key,
+                Self::user_token_transfer(
                     token_program_info.clone(),
                     source_info.clone(),
                     swap_token_a_info.clone(),
                     user_transfer_authority_info.clone(),
-                    token_swap.bump_seed(),
                     source_token_amount,
                 )?;
             }
             TradeDirection::BtoA => {
-                Self::token_transfer(
-                    swap_info.key,
+                Self::user_token_transfer(
                     token_program_info.clone(),
                     source_info.clone(),
                     swap_token_b_info.clone(),
                     user_transfer_authority_info.clone(),
-                    token_swap.bump_seed(),
                     source_token_amount,
                 )?;
             }
@@ -1143,23 +1147,19 @@ impl Processor {
         }
 
         if withdraw_fee > 0 {
-            Self::token_transfer(
-                swap_info.key,
+            Self::user_token_transfer(
                 token_program_info.clone(),
                 source_info.clone(),
                 pool_fee_account_info.clone(),
                 user_transfer_authority_info.clone(),
-                token_swap.bump_seed(),
                 to_u64(withdraw_fee)?,
             )?;
         }
-        Self::token_burn(
-            swap_info.key,
+        Self::user_token_burn(
             token_program_info.clone(),
             source_info.clone(),
             pool_mint_info.clone(),
             user_transfer_authority_info.clone(),
-            token_swap.bump_seed(),
             to_u64(burn_pool_token_amount)?,
         )?;
 
@@ -1577,7 +1577,7 @@ mod tests {
         },
         instruction::{
             deposit_all_token_types, deposit_single_token_type_exact_amount_in, initialize,
-            rescue_token, swap, withdraw_all_token_types,
+            rescue_token, swap, swap_exact_out, withdraw_all_token_types,
             withdraw_single_token_type_exact_amount_out,
         },
     };
@@ -6642,6 +6642,327 @@ mod tests {
         let reserve_b = spl_token_interface::state::Account::unpack(&accounts.token_b_account.data).unwrap();
         assert_eq!(reserve_a.amount, token_a_amount);
         assert_eq!(reserve_b.amount, token_b_amount);
+    }
+
+    /// The swap authority must never sign for the user transfer authority.
+    /// Otherwise anyone could pass the swap authority as the user transfer
+    /// authority and spend tokens of the pool's mints held in any account the
+    /// swap authority owns, e.g. tokens sent to it by mistake.
+    #[test]
+    fn test_swap_authority_cannot_be_user_transfer_authority() {
+        let user_key = Pubkey::new_unique();
+        let attacker_key = Pubkey::new_unique();
+        let swap_curve = SwapCurve {
+            curve_type: CurveType::ConstantProduct,
+            calculator: Box::new(ConstantProductCurve {}),
+        };
+        let mut accounts =
+            SwapAccountInfo::new(&user_key, Fees::default(), swap_curve, 1_000_000, 1_000_000);
+        accounts.initialize_swap().unwrap();
+        let authority_key = accounts.authority_key;
+        let pool_supply =
+            spl_token_interface::state::Mint::unpack(&accounts.pool_mint_account.data)
+                .unwrap()
+                .supply;
+
+        // Tokens of the pool's three mints, in accounts owned by the swap authority.
+        let stray_amount = 50_000;
+        let (stray_a_key, stray_a_account) = mint_token(
+            &spl_token_interface::id(),
+            &accounts.token_a_mint_key,
+            &mut accounts.token_a_mint_account,
+            &user_key,
+            &authority_key,
+            stray_amount,
+        );
+        let (stray_b_key, stray_b_account) = mint_token(
+            &spl_token_interface::id(),
+            &accounts.token_b_mint_key,
+            &mut accounts.token_b_mint_account,
+            &user_key,
+            &authority_key,
+            stray_amount,
+        );
+        let stray_lp_amount = pool_supply / 10;
+        let (stray_lp_key, stray_lp_account) = mint_token(
+            &spl_token_interface::id(),
+            &accounts.pool_mint_key,
+            &mut accounts.pool_mint_account,
+            &authority_key,
+            &authority_key,
+            stray_lp_amount,
+        );
+
+        // The attacker's own accounts.
+        let (attacker_a_key, attacker_a_account) = mint_token(
+            &spl_token_interface::id(),
+            &accounts.token_a_mint_key,
+            &mut accounts.token_a_mint_account,
+            &user_key,
+            &attacker_key,
+            0,
+        );
+        let (attacker_b_key, attacker_b_account) = mint_token(
+            &spl_token_interface::id(),
+            &accounts.token_b_mint_key,
+            &mut accounts.token_b_mint_account,
+            &user_key,
+            &attacker_key,
+            0,
+        );
+        let (attacker_lp_key, attacker_lp_account) = mint_token(
+            &spl_token_interface::id(),
+            &accounts.pool_mint_key,
+            &mut accounts.pool_mint_account,
+            &authority_key,
+            &attacker_key,
+            0,
+        );
+
+        // A transaction cannot carry the swap authority's signature: it is a PDA.
+        let unsigned = |mut instruction: Instruction| {
+            instruction.accounts[2].is_signer = false;
+            instruction
+        };
+
+        // Every call gets fresh copies, so one call's outcome can't affect another's.
+        let mut results: Vec<(&str, ProgramResult)> = vec![];
+        results.push((
+            "Swap",
+            do_process_instruction(
+                unsigned(
+                    swap(
+                        &SWAP_PROGRAM_ID,
+                        &spl_token_interface::id(),
+                        &accounts.swap_key,
+                        &authority_key,
+                        &authority_key,
+                        &stray_a_key,
+                        &accounts.token_a_key,
+                        &accounts.token_b_key,
+                        &attacker_b_key,
+                        &accounts.pool_mint_key,
+                        &accounts.pool_fee_key,
+                        None,
+                        Swap {
+                            amount_in: stray_amount,
+                            minimum_amount_out: 0,
+                        },
+                    )
+                    .unwrap(),
+                ),
+                vec![
+                    &mut accounts.swap_account.clone(),
+                    &mut Account::default(),
+                    &mut Account::default(),
+                    &mut stray_a_account.clone(),
+                    &mut accounts.token_a_account.clone(),
+                    &mut accounts.token_b_account.clone(),
+                    &mut attacker_b_account.clone(),
+                    &mut accounts.pool_mint_account.clone(),
+                    &mut accounts.pool_fee_account.clone(),
+                    &mut Account::default(),
+                ],
+            ),
+        ));
+        results.push((
+            "SwapExactOut",
+            do_process_instruction(
+                unsigned(
+                    swap_exact_out(
+                        &SWAP_PROGRAM_ID,
+                        &spl_token_interface::id(),
+                        &accounts.swap_key,
+                        &authority_key,
+                        &authority_key,
+                        &stray_a_key,
+                        &accounts.token_a_key,
+                        &accounts.token_b_key,
+                        &attacker_b_key,
+                        &accounts.pool_mint_key,
+                        &accounts.pool_fee_key,
+                        None,
+                        SwapExactOut {
+                            amount_out: 1_000,
+                            maximum_amount_in: stray_amount,
+                        },
+                    )
+                    .unwrap(),
+                ),
+                vec![
+                    &mut accounts.swap_account.clone(),
+                    &mut Account::default(),
+                    &mut Account::default(),
+                    &mut stray_a_account.clone(),
+                    &mut accounts.token_a_account.clone(),
+                    &mut accounts.token_b_account.clone(),
+                    &mut attacker_b_account.clone(),
+                    &mut accounts.pool_mint_account.clone(),
+                    &mut accounts.pool_fee_account.clone(),
+                    &mut Account::default(),
+                ],
+            ),
+        ));
+        results.push((
+            "DepositAllTokenTypes",
+            do_process_instruction(
+                unsigned(
+                    deposit_all_token_types(
+                        &SWAP_PROGRAM_ID,
+                        &spl_token_interface::id(),
+                        &accounts.swap_key,
+                        &authority_key,
+                        &authority_key,
+                        &stray_a_key,
+                        &stray_b_key,
+                        &accounts.token_a_key,
+                        &accounts.token_b_key,
+                        &accounts.pool_mint_key,
+                        &attacker_lp_key,
+                        DepositAllTokenTypes {
+                            pool_token_amount: pool_supply / 100,
+                            maximum_token_a_amount: stray_amount,
+                            maximum_token_b_amount: stray_amount,
+                        },
+                    )
+                    .unwrap(),
+                ),
+                vec![
+                    &mut accounts.swap_account.clone(),
+                    &mut Account::default(),
+                    &mut Account::default(),
+                    &mut stray_a_account.clone(),
+                    &mut stray_b_account.clone(),
+                    &mut accounts.token_a_account.clone(),
+                    &mut accounts.token_b_account.clone(),
+                    &mut accounts.pool_mint_account.clone(),
+                    &mut attacker_lp_account.clone(),
+                    &mut Account::default(),
+                ],
+            ),
+        ));
+        results.push((
+            "WithdrawAllTokenTypes",
+            do_process_instruction(
+                unsigned(
+                    withdraw_all_token_types(
+                        &SWAP_PROGRAM_ID,
+                        &spl_token_interface::id(),
+                        &accounts.swap_key,
+                        &authority_key,
+                        &authority_key,
+                        &accounts.pool_mint_key,
+                        &accounts.pool_fee_key,
+                        &stray_lp_key,
+                        &accounts.token_a_key,
+                        &accounts.token_b_key,
+                        &attacker_a_key,
+                        &attacker_b_key,
+                        WithdrawAllTokenTypes {
+                            pool_token_amount: stray_lp_amount,
+                            minimum_token_a_amount: 0,
+                            minimum_token_b_amount: 0,
+                        },
+                    )
+                    .unwrap(),
+                ),
+                vec![
+                    &mut accounts.swap_account.clone(),
+                    &mut Account::default(),
+                    &mut Account::default(),
+                    &mut accounts.pool_mint_account.clone(),
+                    &mut stray_lp_account.clone(),
+                    &mut accounts.token_a_account.clone(),
+                    &mut accounts.token_b_account.clone(),
+                    &mut attacker_a_account.clone(),
+                    &mut attacker_b_account.clone(),
+                    &mut accounts.pool_fee_account.clone(),
+                    &mut Account::default(),
+                ],
+            ),
+        ));
+        // Single-sided ops move no tokens in mainnet builds.
+        #[cfg(not(feature = "mainnet"))]
+        {
+            results.push((
+                "DepositSingleTokenTypeExactAmountIn",
+                do_process_instruction(
+                    unsigned(
+                        deposit_single_token_type_exact_amount_in(
+                            &SWAP_PROGRAM_ID,
+                            &spl_token_interface::id(),
+                            &accounts.swap_key,
+                            &authority_key,
+                            &authority_key,
+                            &stray_a_key,
+                            &accounts.token_a_key,
+                            &accounts.token_b_key,
+                            &accounts.pool_mint_key,
+                            &attacker_lp_key,
+                            DepositSingleTokenTypeExactAmountIn {
+                                source_token_amount: stray_amount,
+                                minimum_pool_token_amount: 0,
+                            },
+                        )
+                        .unwrap(),
+                    ),
+                    vec![
+                        &mut accounts.swap_account.clone(),
+                        &mut Account::default(),
+                        &mut Account::default(),
+                        &mut stray_a_account.clone(),
+                        &mut accounts.token_a_account.clone(),
+                        &mut accounts.token_b_account.clone(),
+                        &mut accounts.pool_mint_account.clone(),
+                        &mut attacker_lp_account.clone(),
+                        &mut Account::default(),
+                    ],
+                ),
+            ));
+            results.push((
+                "WithdrawSingleTokenTypeExactAmountOut",
+                do_process_instruction(
+                    unsigned(
+                        withdraw_single_token_type_exact_amount_out(
+                            &SWAP_PROGRAM_ID,
+                            &spl_token_interface::id(),
+                            &accounts.swap_key,
+                            &authority_key,
+                            &authority_key,
+                            &accounts.pool_mint_key,
+                            &accounts.pool_fee_key,
+                            &stray_lp_key,
+                            &accounts.token_a_key,
+                            &accounts.token_b_key,
+                            &attacker_a_key,
+                            WithdrawSingleTokenTypeExactAmountOut {
+                                destination_token_amount: 1_000,
+                                maximum_pool_token_amount: stray_lp_amount,
+                            },
+                        )
+                        .unwrap(),
+                    ),
+                    vec![
+                        &mut accounts.swap_account.clone(),
+                        &mut Account::default(),
+                        &mut Account::default(),
+                        &mut accounts.pool_mint_account.clone(),
+                        &mut stray_lp_account.clone(),
+                        &mut accounts.token_a_account.clone(),
+                        &mut accounts.token_b_account.clone(),
+                        &mut attacker_a_account.clone(),
+                        &mut accounts.pool_fee_account.clone(),
+                        &mut Account::default(),
+                    ],
+                ),
+            ));
+        }
+
+        let unexpected: Vec<_> = results
+            .iter()
+            .filter(|(_, result)| *result != Err(ProgramError::MissingRequiredSignature))
+            .collect();
+        assert!(unexpected.is_empty(), "{:?}", unexpected);
     }
 
     #[test]
