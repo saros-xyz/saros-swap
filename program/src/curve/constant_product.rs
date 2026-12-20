@@ -58,16 +58,19 @@ pub fn swap_exact_out(
     let invariant = swap_source_amount.checked_mul(swap_destination_amount)?;
 
     let new_swap_destination_amount = swap_destination_amount.checked_sub(destination_amount)?;
-    let (new_swap_source_amount, new_swap_destination_amount) =
-        invariant.checked_ceil_div(new_swap_destination_amount)?;
+    // Round the source side up so the invariant can't decrease. Unlike `swap`, don't use `checked_ceil_div`:
+    // it would also shrink the new destination amount, paying out more than `destination_amount`.
+    let mut new_swap_source_amount = invariant.checked_div(new_swap_destination_amount)?;
+    if invariant.checked_rem(new_swap_destination_amount)? > 0 {
+        new_swap_source_amount = new_swap_source_amount.checked_add(1)?;
+    }
 
-    let source_amount_swapped = map_zero_to_none(new_swap_source_amount.checked_sub(swap_source_amount)?)?;
-    let destination_amount_swapped =
-        swap_destination_amount.checked_sub(new_swap_destination_amount)?;
+    let source_amount_swapped =
+        map_zero_to_none(new_swap_source_amount.checked_sub(swap_source_amount)?)?;
 
     Some(SwapWithoutFeesResult {
         source_amount_swapped,
-        destination_amount_swapped,
+        destination_amount_swapped: destination_amount,
     })
 }
 
@@ -631,7 +634,7 @@ mod tests {
         swap_destination_amount: u128,
     ) {
         let invariant_before = swap_source_amount * swap_destination_amount;
-        
+
         let result = curve
             .swap_exact_out_without_fees(
                 destination_amount,
@@ -640,14 +643,14 @@ mod tests {
                 TradeDirection::AtoB,
             )
             .unwrap();
-            
+
         let new_source_amount = swap_source_amount + result.source_amount_swapped;
         let new_destination_amount = swap_destination_amount - result.destination_amount_swapped;
         let invariant_after = new_source_amount * new_destination_amount;
-        
+
         // Verify destination amount is exactly what was requested
         assert_eq!(result.destination_amount_swapped, destination_amount);
-        
+
         // Verify the invariant doesn't decrease
         assert!(invariant_after >= invariant_before);
     }
@@ -661,7 +664,7 @@ mod tests {
         test_swap_exact_out_invariant(&curve, 1_000, 100_000, 50_000);
         test_swap_exact_out_invariant(&curve, 5, 1_000, 1_000);
         test_swap_exact_out_invariant(&curve, 9_000, 100_000, 10_000);
-        
+
         // Edge cases
         test_swap_exact_out_invariant(&curve, 1, 1_000_000, 1_000_000);
         test_swap_exact_out_invariant(&curve, 999, 1_000, 1_000);
@@ -675,15 +678,15 @@ mod tests {
             swap_destination_amount in 1_000_000..100_000_000u64,
         ) {
             let curve = ConstantProductCurve::default();
-            
+
             // Ensure destination amount is less than available
             let destination_amount = std::cmp::min(
-                destination_amount as u128, 
+                destination_amount as u128,
                 swap_destination_amount as u128 - 1
             );
-            
+
             let invariant_before = (swap_source_amount as u128) * (swap_destination_amount as u128);
-            
+
             let result = curve
                 .swap_exact_out_without_fees(
                     destination_amount,
@@ -691,18 +694,18 @@ mod tests {
                     swap_destination_amount as u128,
                     TradeDirection::AtoB,
                 );
-                
+
             prop_assume!(result.is_some());
             let result = result.unwrap();
-            
+
             // Verify destination amount is exactly what was requested
             assert_eq!(result.destination_amount_swapped, destination_amount);
-            
+
             // Verify invariant doesn't decrease
             let new_source = (swap_source_amount as u128) + result.source_amount_swapped;
             let new_dest = (swap_destination_amount as u128) - result.destination_amount_swapped;
             let invariant_after = new_source * new_dest;
-            
+
             assert!(invariant_after >= invariant_before);
         }
     }

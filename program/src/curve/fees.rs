@@ -100,6 +100,40 @@ impl Fees {
         )
     }
 
+    /// Calculate the smallest amount of trading tokens that still leaves
+    /// `net_amount` once the trading and owner trading fees are taken out of
+    /// it, as `SwapCurve::swap` takes them.
+    pub fn pre_trading_fee_amount(&self, net_amount: u128) -> Option<u128> {
+        // Fees totalling 100% or more leave nothing, whatever the amount.
+        let fraction = |numerator: u64, denominator: u64| match numerator {
+            0 => (0, 1),
+            _ => (u128::from(numerator), u128::from(denominator)),
+        };
+        let (trade_n, trade_d) = fraction(self.trade_fee_numerator, self.trade_fee_denominator);
+        let (owner_n, owner_d) =
+            fraction(self.owner_trade_fee_numerator, self.owner_trade_fee_denominator);
+        if trade_n.checked_mul(owner_d)?.checked_add(owner_n.checked_mul(trade_d)?)?
+            >= trade_d.checked_mul(owner_d)?
+        {
+            return None;
+        }
+
+        // The fees never decrease as the amount grows, so repeating
+        // gross = net + fees(gross) from gross = net climbs to the smallest
+        // gross with gross - fees(gross) >= net, never past it, and stops there.
+        // With `FEES` this takes at most 7 rounds for any u64 amount.
+        let mut gross_amount = net_amount;
+        loop {
+            let next = net_amount
+                .checked_add(self.trading_fee(gross_amount)?)?
+                .checked_add(self.owner_trading_fee(gross_amount)?)?;
+            if next <= gross_amount {
+                return Some(gross_amount);
+            }
+            gross_amount = next;
+        }
+    }
+
     /// Calculate the host fee based on the owner fee, only used in production
     /// situations where a program is hosted by multiple frontends
     pub fn host_fee(&self, owner_fee: u128) -> Option<u128> {
@@ -222,5 +256,36 @@ mod tests {
         let unpacked = Fees::unpack_from_slice(&packed).unwrap();
         assert_eq!(unpacked, *FEES);
         assert_ne!(unpacked, fees);
+    }
+
+    #[test]
+    fn pre_trading_fee_amount_is_smallest_gross_amount() {
+        let fees_with = |trade: (u64, u64), owner: (u64, u64)| Fees {
+            trade_fee_numerator: trade.0,
+            trade_fee_denominator: trade.1,
+            owner_trade_fee_numerator: owner.0,
+            owner_trade_fee_denominator: owner.1,
+            ..Fees::default()
+        };
+        for fees in &[
+            Fees::default(),
+            fees_with((0, 0), (0, 0)),
+            fees_with((25, 10000), (0, 0)),
+            fees_with((1, 4), (1, 10)),
+        ] {
+            // Walk the gross amounts up: each net amount must map to the
+            // first gross amount that leaves at least that much after fees.
+            let mut net_amount = 0;
+            for gross_amount in 0..20_000u128 {
+                let fee = fees.trading_fee(gross_amount).unwrap()
+                    + fees.owner_trading_fee(gross_amount).unwrap();
+                while net_amount <= gross_amount.saturating_sub(fee) {
+                    assert_eq!(fees.pre_trading_fee_amount(net_amount), Some(gross_amount));
+                    net_amount += 1;
+                }
+            }
+        }
+        // Fees totalling 100% leave nothing, whatever the amount.
+        assert_eq!(fees_with((1, 2), (1, 2)).pre_trading_fee_amount(1), None);
     }
 }

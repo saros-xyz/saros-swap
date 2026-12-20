@@ -4,7 +4,6 @@ use solana_program::{
     program_error::ProgramError,
     program_pack::{Pack, Sealed},
 };
-use spl_math::checked_ceil_div::CheckedCeilDiv;
 
 use crate::curve::{
     calculator::{CurveCalculator, SwapWithoutFeesResult, TradeDirection},
@@ -124,31 +123,11 @@ impl SwapCurve {
             trade_direction,
         )?;
 
-        /*
-        Formula derivation:
-        in swap function user input gross amount in(g)
-        owner fee = f_o * g
-        trade fee = f_t * g
-        net amount in(n) = g - f_o*g - f_t*g
-
-        in swap exact out, output of swap_exact_out_without_fees is net amount in(n)
-        so we need to calculate gross amount in(g) from net amount in(n)
-        n = g - f_o*g - f_t*g
-        n = g(1 - f_o - f_t)
-        g = n / (1 - f_o - f_t)
-
-        for handle uint division rounding down, we use:
-        g = n^2 / (n - n*f_o - n*f_t)
-        */
-
-        // calculate fee from net amount
-        let trade_fee = fees.trading_fee(source_amount_swapped)?;
-        let owner_fee = fees.owner_trading_fee(source_amount_swapped)?;
-
-        let (gross_source_amount_swapped, _) = source_amount_swapped.checked_mul(source_amount_swapped)?
-            .checked_ceil_div(
-                source_amount_swapped.checked_sub(trade_fee.checked_add(owner_fee)?)?,
-            )?;
+        // `swap` takes both fees out of the gross amount in, so charge the
+        // smallest gross amount that leaves the net amount after those fees.
+        let gross_source_amount_swapped = fees.pre_trading_fee_amount(source_amount_swapped)?;
+        let trade_fee = fees.trading_fee(gross_source_amount_swapped)?;
+        let owner_fee = fees.owner_trading_fee(gross_source_amount_swapped)?;
 
         Some(SwapResult {
             new_swap_source_amount: swap_source_amount.checked_add(gross_source_amount_swapped)?,
@@ -318,6 +297,7 @@ impl TryFrom<u8> for CurveType {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn pack_swap_curve() {
@@ -499,5 +479,48 @@ mod tests {
         // assert_eq!(result.new_swap_source_amount, 1100);
         // assert_eq!(result.destination_amount_swapped, 4545);
         // assert_eq!(result.new_swap_destination_amount, 45455);
+    }
+
+    proptest! {
+        #[test]
+        fn swap_exact_out_charges_like_swap(
+            source_amount in 1..u64::MAX,
+            swap_source_amount in 1..u64::MAX,
+            swap_destination_amount in 1..u64::MAX,
+        ) {
+            let fees = Fees::default();
+            let swap_curve = SwapCurve {
+                curve_type: CurveType::ConstantProduct,
+                calculator: Box::new(ConstantProductCurve::default()),
+            };
+            let swap = |source_amount| {
+                swap_curve.swap(
+                    source_amount,
+                    swap_source_amount as u128,
+                    swap_destination_amount as u128,
+                    TradeDirection::AtoB,
+                    &fees,
+                )
+            };
+            let exact_in = swap(source_amount as u128);
+            prop_assume!(exact_in.is_some());
+            let destination_amount = exact_in.unwrap().destination_amount_swapped;
+
+            let exact_out = swap_curve
+                .swap_exact_out(
+                    destination_amount,
+                    swap_source_amount as u128,
+                    swap_destination_amount as u128,
+                    TradeDirection::AtoB,
+                    &fees,
+                )
+                .unwrap();
+            prop_assert_eq!(exact_out.destination_amount_swapped, destination_amount);
+            // Never more than `swap` takes to pay out the same amount...
+            prop_assert!(exact_out.source_amount_swapped <= source_amount as u128);
+            // ...and never less: paying it through `swap` buys at least that amount.
+            let paid_through_swap = swap(exact_out.source_amount_swapped).unwrap();
+            prop_assert!(paid_through_swap.destination_amount_swapped >= destination_amount);
+        }
     }
 }

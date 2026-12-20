@@ -44,6 +44,15 @@ History: `1c48582` and `903e6bb` (Nov 2022) disabled them everywhere except `loc
 
 `903e6bb` also changed `SwapCurve::withdraw_single_token_type_exact_out` to add the trade fee to the withdrawn amount instead of subtracting it ("fix single-sided withdrawal drain").
 
+### 4. Swap exact out
+
+`SwapExactOut` is not in upstream (added in `0856191`, PR #10). The trader names the amount out and a maximum amount in, and gets exactly the amount out:
+
+- The constant product curve rounds the net amount in up and leaves the amount out as requested (`constant_product::swap_exact_out`).
+- `SwapCurve::swap_exact_out` charges the smallest gross amount that still leaves that net amount after the trade and owner fees, taken from the gross amount as `Swap` takes them (`Fees::pre_trading_fee_amount`). For the same amount out it never charges more than `Swap` would take, and never less.
+
+Before Dec 2026 the curve could pay out more than requested: with 10 source and 1,000,000 destination tokens in the pool, asking for 1 paid out 90,909. The fees were also computed on the net amount and grossed up as `n² / (n − fees(n))`, which with `FEES` charged between 1 token less and 4 more than `Swap`.
+
 ## Build features
 
 | Feature | Effect |
@@ -54,7 +63,7 @@ History: `1c48582` and `903e6bb` (Nov 2022) disabled them everywhere except `loc
 
 ## Rust unit tests
 
-The project's main coverage is the TypeScript integration suite (`npm test`). The Rust unit tests come from upstream and had not been updated for the changes above: 19 of 75 tests failed. They have since been adapted to the program's actual behaviour, except the two swap-exact-out tests (see below).
+The project's main coverage is the TypeScript integration suite (`npm test`). The Rust unit tests come from upstream and had not been updated for the changes above: 19 of 75 tests failed. They have since been adapted to the program's actual behaviour.
 
 Run them from the repository root:
 
@@ -62,7 +71,7 @@ Run them from the repository root:
 cargo test
 ```
 
-Expected result: 73 passed, 2 failed.
+Expected result: 77 passed.
 
 To run them as a mainnet build:
 
@@ -70,9 +79,7 @@ To run them as a mainnet build:
 cargo test --features mainnet
 ```
 
-Expected result: 72 passed, 2 failed, 2 ignored (the two single-sided tests are ignored, and `test_single_sided_ops_disabled` runs).
-
-The 2 failures in both runs are `curve::base::tests::constant_product_exact_out` and `curve::constant_product::tests::swap_exact_out_doesnt_decrease_value`. They test the swap-exact-out support added in PR #10 and were not part of this adaptation.
+Expected result: 76 passed, 2 ignored (the two single-sided tests are ignored, and `test_single_sided_ops_disabled` runs).
 
 How the tests were adapted:
 
@@ -81,6 +88,7 @@ How the tests were adapted:
 - **Constraints:** the shared helper `do_process_instruction` runs without constraints, as upstream does outside production builds, so tests can use any fee-account owner and the Offset curve. `test_production_constraints` checks the real `SWAP_CONSTRAINTS`: wrong fee-account owner rejected, Offset curve rejected, both allowed curves accepted, hardcoded owner key valid. Tests for constraint logic pass their own constraints through `do_process_instruction_with_fee_constraints`.
 - **Withdrawals:** `test_withdraw` computes expected amounts from the pool state before the withdrawal, as the processor does. `FEES` has no withdraw fee, so the fee-account case mints pool tokens into the fee account before withdrawing from it.
 - **Single-sided ops:** `test_deposit_one_exact_in` and `test_withdraw_one_exact_out` are ignored when `mainnet` is enabled. Both use `Fees::default()` (`FEES`). As in `test_withdraw`, the fee-account case of `test_withdraw_one_exact_out` mints pool tokens into the fee account before withdrawing from it. With `mainnet`, `test_single_sided_ops_disabled` checks the mainnet behaviour: both instructions succeed and move no tokens.
+- **Swap exact out:** `constant_product_exact_out` and `swap_exact_out_doesnt_decrease_value` were failing on program bugs, not on the adaptation: they were fixed in the program (see 4). `swap_exact_out_charges_like_swap` and `pre_trading_fee_amount_is_smallest_gross_amount` check the fixed behaviour.
 - **Missing docs:** the `prop_compose!` strategy `total_and_intermediate` in [curve/calculator.rs](program/src/curve/calculator.rs) has a doc comment, which `#![deny(missing_docs)]` requires. That lint is currently commented out in [lib.rs](program/src/lib.rs).
 
 Some tests pin the current behaviour on purpose and will fail if it changes:
@@ -90,3 +98,4 @@ Some tests pin the current behaviour on purpose and will fail if it changes:
 | Per-pool fees (stop forcing `FEES`) | `pack_fees`, `swap_v1_pack`, `swap_version_pack`, `pack_intialize`, `test_initialize` |
 | `SWAP_CONSTRAINTS` (owner, curves, fees) | `test_production_constraints` |
 | Re-enable single-sided ops in mainnet builds | `test_single_sided_ops_disabled` (runs only with `--features mainnet`) |
+| Exact-out rounding or fee gross-up | `constant_product_exact_out`, `swap_exact_out_charges_like_swap`, `pre_trading_fee_amount_is_smallest_gross_amount` |
