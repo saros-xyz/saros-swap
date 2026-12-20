@@ -14,18 +14,17 @@ use crate::{
     },
     state::{SwapState, SwapV1, SwapVersion},
 };
-use num_traits::FromPrimitive;
 use solana_program::{
     account_info::{next_account_info, AccountInfo},
-    decode_error::DecodeError,
     entrypoint::ProgramResult,
     msg,
     program::invoke_signed,
-    program_error::{PrintProgramError, ProgramError},
+    program_error::ProgramError,
     program_option::COption,
     program_pack::Pack,
     pubkey::Pubkey,
 };
+use solana_program_error::ToStr;
 use std::convert::TryInto;
 
 /// Program state handler.
@@ -35,11 +34,11 @@ impl Processor {
     pub fn unpack_token_account(
         account_info: &AccountInfo,
         token_program_id: &Pubkey,
-    ) -> Result<spl_token::state::Account, SwapError> {
+    ) -> Result<spl_token_interface::state::Account, SwapError> {
         if account_info.owner != token_program_id {
             Err(SwapError::IncorrectTokenProgramId)
         } else {
-            spl_token::state::Account::unpack(&account_info.data.borrow())
+            spl_token_interface::state::Account::unpack(&account_info.data.borrow())
                 .map_err(|_| SwapError::ExpectedAccount)
         }
     }
@@ -48,11 +47,11 @@ impl Processor {
     pub fn unpack_mint(
         account_info: &AccountInfo,
         token_program_id: &Pubkey,
-    ) -> Result<spl_token::state::Mint, SwapError> {
+    ) -> Result<spl_token_interface::state::Mint, SwapError> {
         if account_info.owner != token_program_id {
             Err(SwapError::IncorrectTokenProgramId)
         } else {
-            spl_token::state::Mint::unpack(&account_info.data.borrow())
+            spl_token_interface::state::Mint::unpack(&account_info.data.borrow())
                 .map_err(|_| SwapError::ExpectedMint)
         }
     }
@@ -81,7 +80,7 @@ impl Processor {
         let authority_signature_seeds = [&swap_bytes[..32], &[bump_seed]];
         let signers = &[&authority_signature_seeds[..]];
 
-        let ix = spl_token::instruction::burn(
+        let ix = spl_token_interface::instruction::burn(
             token_program.key,
             burn_account.key,
             mint.key,
@@ -110,7 +109,7 @@ impl Processor {
         let swap_bytes = swap.to_bytes();
         let authority_signature_seeds = [&swap_bytes[..32], &[bump_seed]];
         let signers = &[&authority_signature_seeds[..]];
-        let ix = spl_token::instruction::mint_to(
+        let ix = spl_token_interface::instruction::mint_to(
             token_program.key,
             mint.key,
             destination.key,
@@ -135,7 +134,7 @@ impl Processor {
         let swap_bytes = swap.to_bytes();
         let authority_signature_seeds = [&swap_bytes[..32], &[bump_seed]];
         let signers = &[&authority_signature_seeds[..]];
-        let ix = spl_token::instruction::transfer(
+        let ix = spl_token_interface::instruction::transfer(
             token_program.key,
             source.key,
             destination.key,
@@ -1168,75 +1167,72 @@ impl Processor {
     }
 }
 
-impl PrintProgramError for SwapError {
-    fn print<E>(&self)
-    where
-        E: 'static + std::error::Error + DecodeError<E> + PrintProgramError + FromPrimitive,
-    {
+impl ToStr for SwapError {
+    fn to_str(&self) -> &'static str {
         match self {
-            SwapError::AlreadyInUse => msg!("Error: Swap account already in use"),
+            SwapError::AlreadyInUse => "Error: Swap account already in use",
             SwapError::InvalidProgramAddress => {
-                msg!("Error: Invalid program address generated from bump seed and key")
+                "Error: Invalid program address generated from bump seed and key"
             }
             SwapError::InvalidOwner => {
-                msg!("Error: The input account owner is not the program address")
+                "Error: The input account owner is not the program address"
             }
             SwapError::InvalidOutputOwner => {
-                msg!("Error: Output pool account owner cannot be the program address")
+                "Error: Output pool account owner cannot be the program address"
             }
-            SwapError::ExpectedMint => msg!("Error: Deserialized account is not an SPL Token mint"),
+            SwapError::ExpectedMint => "Error: Deserialized account is not an SPL Token mint",
             SwapError::ExpectedAccount => {
-                msg!("Error: Deserialized account is not an SPL Token account")
+                "Error: Deserialized account is not an SPL Token account"
             }
-            SwapError::EmptySupply => msg!("Error: Input token account empty"),
-            SwapError::InvalidSupply => msg!("Error: Pool token mint has a non-zero supply"),
-            SwapError::RepeatedMint => msg!("Error: Swap input token accounts have the same mint"),
-            SwapError::InvalidDelegate => msg!("Error: Token account has a delegate"),
-            SwapError::InvalidInput => msg!("Error: InvalidInput"),
+            SwapError::EmptySupply => "Error: Input token account empty",
+            SwapError::InvalidSupply => "Error: Pool token mint has a non-zero supply",
+            SwapError::RepeatedMint => "Error: Swap input token accounts have the same mint",
+            SwapError::InvalidDelegate => "Error: Token account has a delegate",
+            SwapError::InvalidInput => "Error: InvalidInput",
             SwapError::IncorrectSwapAccount => {
-                msg!("Error: Address of the provided swap token account is incorrect")
+                "Error: Address of the provided swap token account is incorrect"
             }
             SwapError::IncorrectPoolMint => {
-                msg!("Error: Address of the provided pool token mint is incorrect")
+                "Error: Address of the provided pool token mint is incorrect"
             }
-            SwapError::InvalidOutput => msg!("Error: InvalidOutput"),
-            SwapError::CalculationFailure => msg!("Error: CalculationFailure"),
-            SwapError::InvalidInstruction => msg!("Error: InvalidInstruction"),
+            SwapError::InvalidOutput => "Error: InvalidOutput",
+            SwapError::CalculationFailure => "Error: CalculationFailure",
+            SwapError::InvalidInstruction => "Error: InvalidInstruction",
             SwapError::ExceededSlippage => {
-                msg!("Error: Swap instruction exceeds desired slippage limit")
+                "Error: Swap instruction exceeds desired slippage limit"
             }
-            SwapError::InvalidCloseAuthority => msg!("Error: Token account has a close authority"),
+            SwapError::InvalidCloseAuthority => "Error: Token account has a close authority",
             SwapError::InvalidFreezeAuthority => {
-                msg!("Error: Pool token mint has a freeze authority")
+                "Error: Pool token mint has a freeze authority"
             }
-            SwapError::IncorrectFeeAccount => msg!("Error: Pool fee token account incorrect"),
+            SwapError::IncorrectFeeAccount => "Error: Pool fee token account incorrect",
             SwapError::ZeroTradingTokens => {
-                msg!("Error: Given pool token amount results in zero trading tokens")
+                "Error: Given pool token amount results in zero trading tokens"
             }
-            SwapError::FeeCalculationFailure => msg!(
+            SwapError::FeeCalculationFailure => {
                 "Error: The fee calculation failed due to overflow, underflow, or unexpected 0"
-            ),
-            SwapError::ConversionFailure => msg!("Error: Conversion to or from u64 failed."),
+            }
+            SwapError::ConversionFailure => "Error: Conversion to or from u64 failed.",
             SwapError::InvalidFee => {
-                msg!("Error: The provided fee does not match the program owner's constraints")
+                "Error: The provided fee does not match the program owner's constraints"
             }
             SwapError::IncorrectTokenProgramId => {
-                msg!("Error: The provided token program does not match the token program expected by the swap")
+                "Error: The provided token program does not match the token program expected by the swap"
             }
             SwapError::UnsupportedCurveType => {
-                msg!("Error: The provided curve type is not supported by the program owner")
+                "Error: The provided curve type is not supported by the program owner"
             }
             SwapError::InvalidCurve => {
-                msg!("Error: The provided curve parameters are invalid")
+                "Error: The provided curve parameters are invalid"
             }
             SwapError::UnsupportedCurveOperation => {
-                msg!("Error: The operation cannot be performed on the given curve")
+                "Error: The operation cannot be performed on the given curve"
             }
             SwapError::Unauthorized => {
-                msg!("Error: The signer is not the program owner")
+                "Error: The signer is not the program owner"
             }
             SwapError::CannotRescueReserve => {
-                msg!("Error: Cannot rescue tokens from the pool's token A or token B account")
+                "Error: Cannot rescue tokens from the pool's token A or token B account"
             }
         }
     }
@@ -1265,9 +1261,9 @@ mod tests {
             withdraw_single_token_type_exact_amount_out,
         },
     };
-    use solana_program::{instruction::Instruction, program_stubs, rent::Rent};
-    use solana_sdk::account::{create_account_for_test, create_is_signer_account_infos, Account};
-    use spl_token::{
+    use solana_program::{instruction::Instruction, program_stubs, rent::Rent, sysvar};
+    use solana_account::{create_is_signer_account_infos, Account};
+    use spl_token_interface::{
         error::TokenError,
         instruction::{
             approve, initialize_account, initialize_mint, mint_to, revoke, set_authority,
@@ -1291,7 +1287,7 @@ mod tests {
             let mut new_account_infos = vec![];
 
             // mimic check for token program in accounts
-            if !account_infos.iter().any(|x| *x.key == spl_token::id()) {
+            if !account_infos.iter().any(|x| *x.key == spl_token_interface::id()) {
                 return Err(ProgramError::InvalidAccountData);
             }
 
@@ -1365,9 +1361,9 @@ mod tests {
                 Pubkey::find_program_address(&[&swap_key.to_bytes()[..]], &SWAP_PROGRAM_ID);
 
             let (pool_mint_key, mut pool_mint_account) =
-                create_mint(&spl_token::id(), &authority_key, None);
+                create_mint(&spl_token_interface::id(), &authority_key, None);
             let (pool_token_key, pool_token_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &pool_mint_key,
                 &mut pool_mint_account,
                 &authority_key,
@@ -1375,7 +1371,7 @@ mod tests {
                 0,
             );
             let (pool_fee_key, pool_fee_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &pool_mint_key,
                 &mut pool_mint_account,
                 &authority_key,
@@ -1383,9 +1379,9 @@ mod tests {
                 0,
             );
             let (token_a_mint_key, mut token_a_mint_account) =
-                create_mint(&spl_token::id(), user_key, None);
+                create_mint(&spl_token_interface::id(), user_key, None);
             let (token_a_key, token_a_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &token_a_mint_key,
                 &mut token_a_mint_account,
                 user_key,
@@ -1393,9 +1389,9 @@ mod tests {
                 token_a_amount,
             );
             let (token_b_mint_key, mut token_b_mint_account) =
-                create_mint(&spl_token::id(), user_key, None);
+                create_mint(&spl_token_interface::id(), user_key, None);
             let (token_b_key, token_b_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &token_b_mint_key,
                 &mut token_b_mint_account,
                 user_key,
@@ -1438,7 +1434,7 @@ mod tests {
             do_process_instruction_with_fee_constraints(
                 initialize(
                     &SWAP_PROGRAM_ID,
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &self.swap_key,
                     &self.authority_key,
                     &self.token_a_key,
@@ -1473,7 +1469,7 @@ mod tests {
             pool_amount: u64,
         ) -> (Pubkey, Account, Pubkey, Account, Pubkey, Account) {
             let (token_a_key, token_a_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &self.token_a_mint_key,
                 &mut self.token_a_mint_account,
                 mint_owner,
@@ -1481,7 +1477,7 @@ mod tests {
                 a_amount,
             );
             let (token_b_key, token_b_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &self.token_b_mint_key,
                 &mut self.token_b_mint_account,
                 mint_owner,
@@ -1489,7 +1485,7 @@ mod tests {
                 b_amount,
             );
             let (pool_key, pool_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &self.pool_mint_key,
                 &mut self.pool_mint_account,
                 &self.authority_key,
@@ -1543,7 +1539,7 @@ mod tests {
             // approve moving from user source account
             do_process_instruction(
                 approve(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     user_source_key,
                     &user_transfer_key,
                     user_key,
@@ -1566,7 +1562,7 @@ mod tests {
             do_process_instruction(
                 swap(
                     &SWAP_PROGRAM_ID,
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &self.swap_key,
                     &self.authority_key,
                     &user_transfer_key,
@@ -1620,7 +1616,7 @@ mod tests {
             let user_transfer_authority = Pubkey::new_unique();
             do_process_instruction(
                 approve(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     depositor_token_a_key,
                     &user_transfer_authority,
                     depositor_key,
@@ -1638,7 +1634,7 @@ mod tests {
 
             do_process_instruction(
                 approve(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     depositor_token_b_key,
                     &user_transfer_authority,
                     depositor_key,
@@ -1657,7 +1653,7 @@ mod tests {
             do_process_instruction(
                 deposit_all_token_types(
                     &SWAP_PROGRAM_ID,
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &self.swap_key,
                     &self.authority_key,
                     &user_transfer_authority,
@@ -1707,7 +1703,7 @@ mod tests {
             // approve user transfer authority to take out pool tokens
             do_process_instruction(
                 approve(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     pool_key,
                     &user_transfer_authority_key,
                     user_key,
@@ -1727,7 +1723,7 @@ mod tests {
             do_process_instruction(
                 withdraw_all_token_types(
                     &SWAP_PROGRAM_ID,
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &self.swap_key,
                     &self.authority_key,
                     &user_transfer_authority_key,
@@ -1775,7 +1771,7 @@ mod tests {
             let user_transfer_authority_key = Pubkey::new_unique();
             do_process_instruction(
                 approve(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     deposit_account_key,
                     &user_transfer_authority_key,
                     depositor_key,
@@ -1794,7 +1790,7 @@ mod tests {
             do_process_instruction(
                 deposit_single_token_type_exact_amount_in(
                     &SWAP_PROGRAM_ID,
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &self.swap_key,
                     &self.authority_key,
                     &user_transfer_authority_key,
@@ -1838,7 +1834,7 @@ mod tests {
             // approve user transfer authority to take out pool tokens
             do_process_instruction(
                 approve(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     pool_key,
                     &user_transfer_authority_key,
                     user_key,
@@ -1857,7 +1853,7 @@ mod tests {
             do_process_instruction(
                 withdraw_single_token_type_exact_amount_out(
                     &SWAP_PROGRAM_ID,
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &self.swap_key,
                     &self.authority_key,
                     &user_transfer_authority_key,
@@ -1890,11 +1886,11 @@ mod tests {
     }
 
     fn mint_minimum_balance() -> u64 {
-        Rent::default().minimum_balance(spl_token::state::Mint::get_packed_len())
+        Rent::default().minimum_balance(spl_token_interface::state::Mint::get_packed_len())
     }
 
     fn account_minimum_balance() -> u64 {
-        Rent::default().minimum_balance(spl_token::state::Account::get_packed_len())
+        Rent::default().minimum_balance(spl_token_interface::state::Account::get_packed_len())
     }
 
     fn do_process_instruction_with_fee_constraints(
@@ -1958,6 +1954,13 @@ mod tests {
         do_process_instruction_with_fee_constraints(instruction, accounts, &None)
     }
 
+    /// The rent sysvar account spl-token's `InitializeMint` and
+    /// `InitializeAccount` read: bincode-serialized `Rent::free()`, owned by the
+    /// sysvar program.
+    fn create_rent_sysvar_account() -> Account {
+        Account::new_data(1, &Rent::free(), &sysvar::id()).unwrap()
+    }
+
     fn mint_token(
         program_id: &Pubkey,
         mint_key: &Pubkey,
@@ -1969,11 +1972,11 @@ mod tests {
         let account_key = Pubkey::new_unique();
         let mut account_account = Account::new(
             account_minimum_balance(),
-            spl_token::state::Account::get_packed_len(),
+            spl_token_interface::state::Account::get_packed_len(),
             program_id,
         );
         let mut mint_authority_account = Account::default();
-        let mut rent_sysvar_account = create_account_for_test(&Rent::free());
+        let mut rent_sysvar_account = create_rent_sysvar_account();
 
         do_process_instruction(
             initialize_account(program_id, &account_key, mint_key, account_owner_key).unwrap(),
@@ -2017,10 +2020,10 @@ mod tests {
         let mint_key = Pubkey::new_unique();
         let mut mint_account = Account::new(
             mint_minimum_balance(),
-            spl_token::state::Mint::get_packed_len(),
+            spl_token_interface::state::Mint::get_packed_len(),
             program_id,
         );
-        let mut rent_sysvar_account = create_account_for_test(&Rent::free());
+        let mut rent_sysvar_account = create_rent_sysvar_account();
 
         do_process_instruction(
             initialize_mint(program_id, &mint_key, authority_key, freeze_authority, 2).unwrap(),
@@ -2037,7 +2040,7 @@ mod tests {
         let swap_key = Pubkey::new_unique();
         let mut mint = (Pubkey::new_unique(), Account::default());
         let mut destination = (Pubkey::new_unique(), Account::default());
-        let token_program = (spl_token::id(), Account::default());
+        let token_program = (spl_token_interface::id(), Account::default());
         let (authority_key, bump_seed) =
             Pubkey::find_program_address(&[&swap_key.to_bytes()[..]], &SWAP_PROGRAM_ID);
         let mut authority = (authority_key, Account::default());
@@ -2098,7 +2101,7 @@ mod tests {
         // uninitialized token a account
         {
             let old_account = accounts.token_a_account;
-            accounts.token_a_account = Account::new(0, 0, &spl_token::id());
+            accounts.token_a_account = Account::new(0, 0, &spl_token_interface::id());
             assert_eq!(
                 Err(SwapError::ExpectedAccount.into()),
                 accounts.initialize_swap()
@@ -2109,7 +2112,7 @@ mod tests {
         // uninitialized token b account
         {
             let old_account = accounts.token_b_account;
-            accounts.token_b_account = Account::new(0, 0, &spl_token::id());
+            accounts.token_b_account = Account::new(0, 0, &spl_token_interface::id());
             assert_eq!(
                 Err(SwapError::ExpectedAccount.into()),
                 accounts.initialize_swap()
@@ -2120,7 +2123,7 @@ mod tests {
         // uninitialized pool mint
         {
             let old_account = accounts.pool_mint_account;
-            accounts.pool_mint_account = Account::new(0, 0, &spl_token::id());
+            accounts.pool_mint_account = Account::new(0, 0, &spl_token_interface::id());
             assert_eq!(
                 Err(SwapError::ExpectedMint.into()),
                 accounts.initialize_swap()
@@ -2131,7 +2134,7 @@ mod tests {
         // token A account owner is not swap authority
         {
             let (_token_a_key, token_a_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.token_a_mint_key,
                 &mut accounts.token_a_mint_account,
                 &user_key,
@@ -2150,7 +2153,7 @@ mod tests {
         // token B account owner is not swap authority
         {
             let (_token_b_key, token_b_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.token_b_mint_key,
                 &mut accounts.token_b_mint_account,
                 &user_key,
@@ -2169,7 +2172,7 @@ mod tests {
         // pool token account owner is swap authority
         {
             let (_pool_token_key, pool_token_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.pool_mint_key,
                 &mut accounts.pool_mint_account,
                 &accounts.authority_key,
@@ -2188,7 +2191,7 @@ mod tests {
         // pool fee account owner is swap authority
         {
             let (_pool_fee_key, pool_fee_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.pool_mint_key,
                 &mut accounts.pool_mint_account,
                 &accounts.authority_key,
@@ -2207,7 +2210,7 @@ mod tests {
         // pool mint authority is not swap authority
         {
             let (_pool_mint_key, pool_mint_account) =
-                create_mint(&spl_token::id(), &user_key, None);
+                create_mint(&spl_token_interface::id(), &user_key, None);
             let old_mint = accounts.pool_mint_account;
             accounts.pool_mint_account = pool_mint_account;
             assert_eq!(
@@ -2220,7 +2223,7 @@ mod tests {
         // pool mint token has freeze authority
         {
             let (_pool_mint_key, pool_mint_account) =
-                create_mint(&spl_token::id(), &accounts.authority_key, Some(&user_key));
+                create_mint(&spl_token_interface::id(), &accounts.authority_key, Some(&user_key));
             let old_mint = accounts.pool_mint_account;
             accounts.pool_mint_account = pool_mint_account;
             assert_eq!(
@@ -2233,7 +2236,7 @@ mod tests {
         // token A account owned by wrong program
         {
             let (_token_a_key, mut token_a_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.token_a_mint_key,
                 &mut accounts.token_a_mint_account,
                 &user_key,
@@ -2253,7 +2256,7 @@ mod tests {
         // token B account owned by wrong program
         {
             let (_token_b_key, mut token_b_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.token_b_mint_key,
                 &mut accounts.token_b_mint_account,
                 &user_key,
@@ -2273,7 +2276,7 @@ mod tests {
         // empty token A account
         {
             let (_token_a_key, token_a_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.token_a_mint_key,
                 &mut accounts.token_a_mint_account,
                 &user_key,
@@ -2292,7 +2295,7 @@ mod tests {
         // empty token B account
         {
             let (_token_b_key, token_b_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.token_b_mint_key,
                 &mut accounts.token_b_mint_account,
                 &user_key,
@@ -2314,11 +2317,11 @@ mod tests {
             let old_pool_account = accounts.pool_token_account;
 
             let (_pool_mint_key, pool_mint_account) =
-                create_mint(&spl_token::id(), &accounts.authority_key, None);
+                create_mint(&spl_token_interface::id(), &accounts.authority_key, None);
             accounts.pool_mint_account = pool_mint_account;
 
             let (_empty_pool_token_key, empty_pool_token_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.pool_mint_key,
                 &mut accounts.pool_mint_account,
                 &accounts.authority_key,
@@ -2327,7 +2330,7 @@ mod tests {
             );
 
             let (_pool_token_key, pool_token_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.pool_mint_key,
                 &mut accounts.pool_mint_account,
                 &accounts.authority_key,
@@ -2356,7 +2359,7 @@ mod tests {
         // pool fee account has wrong mint
         {
             let (_pool_fee_key, pool_fee_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.token_a_mint_key,
                 &mut accounts.token_a_mint_account,
                 &user_key,
@@ -2376,7 +2379,7 @@ mod tests {
         {
             do_process_instruction(
                 approve(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &accounts.token_a_key,
                     &user_key,
                     &accounts.authority_key,
@@ -2398,7 +2401,7 @@ mod tests {
 
             do_process_instruction(
                 revoke(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &accounts.token_a_key,
                     &accounts.authority_key,
                     &[],
@@ -2413,7 +2416,7 @@ mod tests {
         {
             do_process_instruction(
                 approve(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &accounts.token_b_key,
                     &user_key,
                     &accounts.authority_key,
@@ -2435,7 +2438,7 @@ mod tests {
 
             do_process_instruction(
                 revoke(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &accounts.token_b_key,
                     &accounts.authority_key,
                     &[],
@@ -2450,7 +2453,7 @@ mod tests {
         {
             do_process_instruction(
                 set_authority(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &accounts.token_a_key,
                     Some(&user_key),
                     AuthorityType::CloseAccount,
@@ -2468,7 +2471,7 @@ mod tests {
 
             do_process_instruction(
                 set_authority(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &accounts.token_a_key,
                     None,
                     AuthorityType::CloseAccount,
@@ -2485,7 +2488,7 @@ mod tests {
         {
             do_process_instruction(
                 set_authority(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &accounts.token_b_key,
                     Some(&user_key),
                     AuthorityType::CloseAccount,
@@ -2503,7 +2506,7 @@ mod tests {
 
             do_process_instruction(
                 set_authority(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &accounts.token_b_key,
                     None,
                     AuthorityType::CloseAccount,
@@ -2553,7 +2556,7 @@ mod tests {
         // create swap with same token A and B
         {
             let (_token_a_repeat_key, token_a_repeat_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.token_a_mint_key,
                 &mut accounts.token_a_mint_account,
                 &user_key,
@@ -2710,7 +2713,7 @@ mod tests {
                 do_process_instruction_with_fee_constraints(
                     initialize(
                         &SWAP_PROGRAM_ID,
-                        &spl_token::id(),
+                        &spl_token_interface::id(),
                         &accounts.swap_key,
                         &accounts.authority_key,
                         &accounts.token_a_key,
@@ -2768,7 +2771,7 @@ mod tests {
                 do_process_instruction_with_fee_constraints(
                     initialize(
                         &SWAP_PROGRAM_ID,
-                        &spl_token::id(),
+                        &spl_token_interface::id(),
                         &accounts.swap_key,
                         &accounts.authority_key,
                         &accounts.token_a_key,
@@ -2821,7 +2824,7 @@ mod tests {
             do_process_instruction_with_fee_constraints(
                 initialize(
                     &SWAP_PROGRAM_ID,
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &accounts.swap_key,
                     &accounts.authority_key,
                     &accounts.token_a_key,
@@ -2871,13 +2874,13 @@ mod tests {
         // The pool was initialized with custom fees, but the program always uses FEES.
         assert_ne!(accounts.fees, Fees::default());
         assert_eq!(*swap_state.fees(), Fees::default());
-        let token_a = spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+        let token_a = spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
         assert_eq!(token_a.amount, token_a_amount);
-        let token_b = spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
+        let token_b = spl_token_interface::state::Account::unpack(&accounts.token_b_account.data).unwrap();
         assert_eq!(token_b.amount, token_b_amount);
         let pool_account =
-            spl_token::state::Account::unpack(&accounts.pool_token_account.data).unwrap();
-        let pool_mint = spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
+            spl_token_interface::state::Account::unpack(&accounts.pool_token_account.data).unwrap();
+        let pool_mint = spl_token_interface::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
         assert_eq!(pool_mint.supply, pool_account.amount);
     }
 
@@ -3032,7 +3035,7 @@ mod tests {
             ) = accounts.setup_token_accounts(&user_key, &depositor_key, deposit_a, deposit_b, 0);
             let old_swap_account = accounts.swap_account;
             let mut wrong_swap_account = old_swap_account.clone();
-            wrong_swap_account.owner = spl_token::id();
+            wrong_swap_account.owner = spl_token_interface::id();
             accounts.swap_account = wrong_swap_account;
             assert_eq!(
                 Err(ProgramError::IncorrectProgramId),
@@ -3065,7 +3068,7 @@ mod tests {
             let old_authority = accounts.authority_key;
             let (bad_authority_key, _bump_seed) = Pubkey::find_program_address(
                 &[&accounts.swap_key.to_bytes()[..]],
-                &spl_token::id(),
+                &spl_token_interface::id(),
             );
             accounts.authority_key = bad_authority_key;
             assert_eq!(
@@ -3230,7 +3233,7 @@ mod tests {
                 do_process_instruction(
                     deposit_all_token_types(
                         &SWAP_PROGRAM_ID,
-                        &spl_token::id(),
+                        &spl_token_interface::id(),
                         &accounts.swap_key,
                         &accounts.authority_key,
                         &user_transfer_authority_key,
@@ -3387,7 +3390,7 @@ mod tests {
                 mut pool_account,
             ) = accounts.setup_token_accounts(&user_key, &depositor_key, deposit_a, deposit_b, 0);
             let (pool_mint_key, pool_mint_account) =
-                create_mint(&spl_token::id(), &accounts.authority_key, None);
+                create_mint(&spl_token_interface::id(), &accounts.authority_key, None);
             let old_pool_key = accounts.pool_mint_key;
             let old_pool_account = accounts.pool_mint_account;
             accounts.pool_mint_key = pool_mint_key;
@@ -3542,20 +3545,20 @@ mod tests {
                 .unwrap();
 
             let swap_token_a =
-                spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
             assert_eq!(swap_token_a.amount, deposit_a + token_a_amount);
             let swap_token_b =
-                spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.token_b_account.data).unwrap();
             assert_eq!(swap_token_b.amount, deposit_b + token_b_amount);
-            let token_a = spl_token::state::Account::unpack(&token_a_account.data).unwrap();
+            let token_a = spl_token_interface::state::Account::unpack(&token_a_account.data).unwrap();
             assert_eq!(token_a.amount, 0);
-            let token_b = spl_token::state::Account::unpack(&token_b_account.data).unwrap();
+            let token_b = spl_token_interface::state::Account::unpack(&token_b_account.data).unwrap();
             assert_eq!(token_b.amount, 0);
-            let pool_account = spl_token::state::Account::unpack(&pool_account.data).unwrap();
+            let pool_account = spl_token_interface::state::Account::unpack(&pool_account.data).unwrap();
             let swap_pool_account =
-                spl_token::state::Account::unpack(&accounts.pool_token_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.pool_token_account.data).unwrap();
             let pool_mint =
-                spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
+                spl_token_interface::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
             assert_eq!(
                 pool_mint.supply,
                 pool_account.amount + swap_pool_account.amount
@@ -3629,7 +3632,7 @@ mod tests {
             ) = accounts.setup_token_accounts(&user_key, &withdrawer_key, initial_a, initial_b, 0);
             let old_swap_account = accounts.swap_account;
             let mut wrong_swap_account = old_swap_account.clone();
-            wrong_swap_account.owner = spl_token::id();
+            wrong_swap_account.owner = spl_token_interface::id();
             accounts.swap_account = wrong_swap_account;
             assert_eq!(
                 Err(ProgramError::IncorrectProgramId),
@@ -3662,7 +3665,7 @@ mod tests {
             let old_authority = accounts.authority_key;
             let (bad_authority_key, _bump_seed) = Pubkey::find_program_address(
                 &[&accounts.swap_key.to_bytes()[..]],
-                &spl_token::id(),
+                &spl_token_interface::id(),
             );
             accounts.authority_key = bad_authority_key;
             assert_eq!(
@@ -3871,7 +3874,7 @@ mod tests {
                 do_process_instruction(
                     withdraw_all_token_types(
                         &SWAP_PROGRAM_ID,
-                        &spl_token::id(),
+                        &spl_token_interface::id(),
                         &accounts.swap_key,
                         &accounts.authority_key,
                         &user_transfer_authority_key,
@@ -4050,7 +4053,7 @@ mod tests {
                 initial_pool.try_into().unwrap(),
             );
             let (pool_mint_key, pool_mint_account) =
-                create_mint(&spl_token::id(), &accounts.authority_key, None);
+                create_mint(&spl_token_interface::id(), &accounts.authority_key, None);
             let old_pool_key = accounts.pool_mint_key;
             let old_pool_account = accounts.pool_mint_account;
             accounts.pool_mint_key = pool_mint_key;
@@ -4229,7 +4232,7 @@ mod tests {
             );
             // Read the pool state before the withdrawal, as the processor does.
             let pool_mint =
-                spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
+                spl_token_interface::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
 
             accounts
                 .withdraw_all_token_types(
@@ -4247,9 +4250,9 @@ mod tests {
                 .unwrap();
 
             let swap_token_a =
-                spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
             let swap_token_b =
-                spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.token_b_account.data).unwrap();
             let withdraw_fee = accounts.fees.owner_withdraw_fee(withdraw_amount).unwrap();
             let results = accounts
                 .swap_curve
@@ -4270,23 +4273,23 @@ mod tests {
                 swap_token_b.amount,
                 token_b_amount - to_u64(results.token_b_amount).unwrap()
             );
-            let token_a = spl_token::state::Account::unpack(&token_a_account.data).unwrap();
+            let token_a = spl_token_interface::state::Account::unpack(&token_a_account.data).unwrap();
             assert_eq!(
                 token_a.amount,
                 initial_a + to_u64(results.token_a_amount).unwrap()
             );
-            let token_b = spl_token::state::Account::unpack(&token_b_account.data).unwrap();
+            let token_b = spl_token_interface::state::Account::unpack(&token_b_account.data).unwrap();
             assert_eq!(
                 token_b.amount,
                 initial_b + to_u64(results.token_b_amount).unwrap()
             );
-            let pool_account = spl_token::state::Account::unpack(&pool_account.data).unwrap();
+            let pool_account = spl_token_interface::state::Account::unpack(&pool_account.data).unwrap();
             assert_eq!(
                 pool_account.amount,
                 to_u64(initial_pool - withdraw_amount).unwrap()
             );
             let fee_account =
-                spl_token::state::Account::unpack(&accounts.pool_fee_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.pool_fee_account.data).unwrap();
             assert_eq!(
                 fee_account.amount,
                 TryInto::<u64>::try_into(withdraw_fee).unwrap()
@@ -4307,7 +4310,7 @@ mod tests {
             // FEES has no withdraw fee, so the fee account is empty: seed it with pool tokens.
             do_process_instruction(
                 mint_to(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &accounts.pool_mint_key,
                     &accounts.pool_fee_key,
                     &accounts.authority_key,
@@ -4325,17 +4328,17 @@ mod tests {
 
             let pool_fee_key = accounts.pool_fee_key;
             let mut pool_fee_account = accounts.pool_fee_account.clone();
-            let fee_account = spl_token::state::Account::unpack(&pool_fee_account.data).unwrap();
+            let fee_account = spl_token_interface::state::Account::unpack(&pool_fee_account.data).unwrap();
             let pool_fee_amount = fee_account.amount;
             assert!(pool_fee_amount > 0);
 
             // Read the pool state before the withdrawal, as the processor does.
             let swap_token_a =
-                spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
             let swap_token_b =
-                spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.token_b_account.data).unwrap();
             let pool_mint =
-                spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
+                spl_token_interface::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
 
             accounts
                 .withdraw_all_token_types(
@@ -4363,12 +4366,12 @@ mod tests {
                     RoundDirection::Floor,
                 )
                 .unwrap();
-            let token_a = spl_token::state::Account::unpack(&token_a_account.data).unwrap();
+            let token_a = spl_token_interface::state::Account::unpack(&token_a_account.data).unwrap();
             assert_eq!(
                 token_a.amount,
                 TryInto::<u64>::try_into(results.token_a_amount).unwrap()
             );
-            let token_b = spl_token::state::Account::unpack(&token_b_account.data).unwrap();
+            let token_b = spl_token_interface::state::Account::unpack(&token_b_account.data).unwrap();
             assert_eq!(
                 token_b.amount,
                 TryInto::<u64>::try_into(results.token_b_amount).unwrap()
@@ -4381,11 +4384,11 @@ mod tests {
     #[test]
     fn test_single_sided_ops_disabled() {
         fn balances(accounts: &SwapAccountInfo, token: &Account, pool: &Account) -> [u64; 5] {
-            let amount = |a: &Account| spl_token::state::Account::unpack(&a.data).unwrap().amount;
+            let amount = |a: &Account| spl_token_interface::state::Account::unpack(&a.data).unwrap().amount;
             [
                 amount(&accounts.token_a_account),
                 amount(&accounts.token_b_account),
-                spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap().supply,
+                spl_token_interface::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap().supply,
                 amount(token),
                 amount(pool),
             ]
@@ -4508,7 +4511,7 @@ mod tests {
             ) = accounts.setup_token_accounts(&user_key, &depositor_key, deposit_a, deposit_b, 0);
             let old_swap_account = accounts.swap_account;
             let mut wrong_swap_account = old_swap_account.clone();
-            wrong_swap_account.owner = spl_token::id();
+            wrong_swap_account.owner = spl_token_interface::id();
             accounts.swap_account = wrong_swap_account;
             assert_eq!(
                 Err(ProgramError::IncorrectProgramId),
@@ -4538,7 +4541,7 @@ mod tests {
             let old_authority = accounts.authority_key;
             let (bad_authority_key, _bump_seed) = Pubkey::find_program_address(
                 &[&accounts.swap_key.to_bytes()[..]],
-                &spl_token::id(),
+                &spl_token_interface::id(),
             );
             accounts.authority_key = bad_authority_key;
             assert_eq!(
@@ -4638,7 +4641,7 @@ mod tests {
                 do_process_instruction(
                     deposit_single_token_type_exact_amount_in(
                         &SWAP_PROGRAM_ID,
-                        &spl_token::id(),
+                        &spl_token_interface::id(),
                         &accounts.swap_key,
                         &accounts.authority_key,
                         &user_transfer_authority_key,
@@ -4783,7 +4786,7 @@ mod tests {
                 mut pool_account,
             ) = accounts.setup_token_accounts(&user_key, &depositor_key, deposit_a, deposit_b, 0);
             let (pool_mint_key, pool_mint_account) =
-                create_mint(&spl_token::id(), &accounts.authority_key, None);
+                create_mint(&spl_token_interface::id(), &accounts.authority_key, None);
             let old_pool_key = accounts.pool_mint_key;
             let old_pool_account = accounts.pool_mint_account;
             accounts.pool_mint_key = pool_mint_key;
@@ -4908,10 +4911,10 @@ mod tests {
                 .unwrap();
 
             let swap_token_a =
-                spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
             assert_eq!(swap_token_a.amount, deposit_a + token_a_amount);
 
-            let token_a = spl_token::state::Account::unpack(&token_a_account.data).unwrap();
+            let token_a = spl_token_interface::state::Account::unpack(&token_a_account.data).unwrap();
             assert_eq!(token_a.amount, 0);
 
             accounts
@@ -4926,17 +4929,17 @@ mod tests {
                 )
                 .unwrap();
             let swap_token_b =
-                spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.token_b_account.data).unwrap();
             assert_eq!(swap_token_b.amount, deposit_b + token_b_amount);
 
-            let token_b = spl_token::state::Account::unpack(&token_b_account.data).unwrap();
+            let token_b = spl_token_interface::state::Account::unpack(&token_b_account.data).unwrap();
             assert_eq!(token_b.amount, 0);
 
-            let pool_account = spl_token::state::Account::unpack(&pool_account.data).unwrap();
+            let pool_account = spl_token_interface::state::Account::unpack(&pool_account.data).unwrap();
             let swap_pool_account =
-                spl_token::state::Account::unpack(&accounts.pool_token_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.pool_token_account.data).unwrap();
             let pool_mint =
-                spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
+                spl_token_interface::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
             assert_eq!(
                 pool_mint.supply,
                 pool_account.amount + swap_pool_account.amount
@@ -5008,7 +5011,7 @@ mod tests {
             ) = accounts.setup_token_accounts(&user_key, &withdrawer_key, initial_a, initial_b, 0);
             let old_swap_account = accounts.swap_account;
             let mut wrong_swap_account = old_swap_account.clone();
-            wrong_swap_account.owner = spl_token::id();
+            wrong_swap_account.owner = spl_token_interface::id();
             accounts.swap_account = wrong_swap_account;
             assert_eq!(
                 Err(ProgramError::IncorrectProgramId),
@@ -5038,7 +5041,7 @@ mod tests {
             let old_authority = accounts.authority_key;
             let (bad_authority_key, _bump_seed) = Pubkey::find_program_address(
                 &[&accounts.swap_key.to_bytes()[..]],
-                &spl_token::id(),
+                &spl_token_interface::id(),
             );
             accounts.authority_key = bad_authority_key;
             assert_eq!(
@@ -5188,7 +5191,7 @@ mod tests {
                 do_process_instruction(
                     withdraw_single_token_type_exact_amount_out(
                         &SWAP_PROGRAM_ID,
-                        &spl_token::id(),
+                        &spl_token_interface::id(),
                         &accounts.swap_key,
                         &accounts.authority_key,
                         &user_transfer_authority_key,
@@ -5355,7 +5358,7 @@ mod tests {
                 initial_pool.try_into().unwrap(),
             );
             let (pool_mint_key, pool_mint_account) =
-                create_mint(&spl_token::id(), &accounts.authority_key, None);
+                create_mint(&spl_token_interface::id(), &accounts.authority_key, None);
             let old_pool_key = accounts.pool_mint_key;
             let old_pool_account = accounts.pool_mint_account;
             accounts.pool_mint_key = pool_mint_key;
@@ -5486,11 +5489,11 @@ mod tests {
             );
 
             let swap_token_a =
-                spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
             let swap_token_b =
-                spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.token_b_account.data).unwrap();
             let pool_mint =
-                spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
+                spl_token_interface::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
 
             let pool_token_amount = accounts
                 .swap_curve
@@ -5518,19 +5521,19 @@ mod tests {
                 .unwrap();
 
             let swap_token_a =
-                spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
 
             assert_eq!(swap_token_a.amount, token_a_amount - destination_a_amount);
-            let token_a = spl_token::state::Account::unpack(&token_a_account.data).unwrap();
+            let token_a = spl_token_interface::state::Account::unpack(&token_a_account.data).unwrap();
             assert_eq!(token_a.amount, initial_a + destination_a_amount);
 
-            let pool_account = spl_token::state::Account::unpack(&pool_account.data).unwrap();
+            let pool_account = spl_token_interface::state::Account::unpack(&pool_account.data).unwrap();
             assert_eq!(
                 pool_account.amount,
                 to_u64(initial_pool - pool_token_amount - withdraw_fee).unwrap()
             );
             let fee_account =
-                spl_token::state::Account::unpack(&accounts.pool_fee_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.pool_fee_account.data).unwrap();
             assert_eq!(fee_account.amount, to_u64(withdraw_fee).unwrap());
         }
 
@@ -5548,7 +5551,7 @@ mod tests {
             // FEES has no withdraw fee, so the fee account is empty: seed it with pool tokens.
             do_process_instruction(
                 mint_to(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &accounts.pool_mint_key,
                     &accounts.pool_fee_key,
                     &accounts.authority_key,
@@ -5567,12 +5570,12 @@ mod tests {
             let fee_a_amount = 2;
             let pool_fee_key = accounts.pool_fee_key;
             let mut pool_fee_account = accounts.pool_fee_account.clone();
-            let fee_account = spl_token::state::Account::unpack(&pool_fee_account.data).unwrap();
+            let fee_account = spl_token_interface::state::Account::unpack(&pool_fee_account.data).unwrap();
             let pool_fee_amount = fee_account.amount;
             assert!(pool_fee_amount > 0);
 
             let swap_token_a =
-                spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
 
             let token_a_amount = swap_token_a.amount;
             accounts
@@ -5588,10 +5591,10 @@ mod tests {
                 .unwrap();
 
             let swap_token_a =
-                spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+                spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
 
             assert_eq!(swap_token_a.amount, token_a_amount - fee_a_amount);
-            let token_a = spl_token::state::Account::unpack(&token_a_account.data).unwrap();
+            let token_a = spl_token_interface::state::Account::unpack(&token_a_account.data).unwrap();
             assert_eq!(token_a.amount, initial_a + fee_a_amount);
         }
     }
@@ -5637,7 +5640,7 @@ mod tests {
         // swap one way
         let a_to_b_amount = initial_a / 10;
         let minimum_token_b_amount = 0;
-        let pool_mint = spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
+        let pool_mint = spl_token_interface::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
         let initial_supply = pool_mint.supply;
         accounts
             .swap(
@@ -5664,23 +5667,23 @@ mod tests {
             .unwrap();
 
         let swap_token_a =
-            spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+            spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
         let token_a_amount = swap_token_a.amount;
         assert_eq!(
             token_a_amount,
             TryInto::<u64>::try_into(results.new_swap_source_amount).unwrap()
         );
-        let token_a = spl_token::state::Account::unpack(&token_a_account.data).unwrap();
+        let token_a = spl_token_interface::state::Account::unpack(&token_a_account.data).unwrap();
         assert_eq!(token_a.amount, initial_a - a_to_b_amount);
 
         let swap_token_b =
-            spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
+            spl_token_interface::state::Account::unpack(&accounts.token_b_account.data).unwrap();
         let token_b_amount = swap_token_b.amount;
         assert_eq!(
             token_b_amount,
             TryInto::<u64>::try_into(results.new_swap_destination_amount).unwrap()
         );
-        let token_b = spl_token::state::Account::unpack(&token_b_account.data).unwrap();
+        let token_b = spl_token_interface::state::Account::unpack(&token_b_account.data).unwrap();
         assert_eq!(
             token_b.amount,
             initial_b + to_u64(results.destination_amount_swapped).unwrap()
@@ -5697,7 +5700,7 @@ mod tests {
             )
             .unwrap();
         let fee_account =
-            spl_token::state::Account::unpack(&accounts.pool_fee_account.data).unwrap();
+            spl_token_interface::state::Account::unpack(&accounts.pool_fee_account.data).unwrap();
         assert_eq!(
             fee_account.amount,
             TryInto::<u64>::try_into(first_fee).unwrap()
@@ -5706,7 +5709,7 @@ mod tests {
         let first_swap_amount = results.destination_amount_swapped;
 
         // swap the other way
-        let pool_mint = spl_token::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
+        let pool_mint = spl_token_interface::state::Mint::unpack(&accounts.pool_mint_account.data).unwrap();
         let initial_supply = pool_mint.supply;
 
         let b_to_a_amount = initial_b / 10;
@@ -5736,26 +5739,26 @@ mod tests {
             .unwrap();
 
         let swap_token_a =
-            spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+            spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
         let token_a_amount = swap_token_a.amount;
         assert_eq!(
             token_a_amount,
             TryInto::<u64>::try_into(results.new_swap_destination_amount).unwrap()
         );
-        let token_a = spl_token::state::Account::unpack(&token_a_account.data).unwrap();
+        let token_a = spl_token_interface::state::Account::unpack(&token_a_account.data).unwrap();
         assert_eq!(
             token_a.amount,
             initial_a - a_to_b_amount + to_u64(results.destination_amount_swapped).unwrap()
         );
 
         let swap_token_b =
-            spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
+            spl_token_interface::state::Account::unpack(&accounts.token_b_account.data).unwrap();
         let token_b_amount = swap_token_b.amount;
         assert_eq!(
             token_b_amount,
             TryInto::<u64>::try_into(results.new_swap_source_amount).unwrap()
         );
-        let token_b = spl_token::state::Account::unpack(&token_b_account.data).unwrap();
+        let token_b = spl_token_interface::state::Account::unpack(&token_b_account.data).unwrap();
         assert_eq!(
             token_b.amount,
             initial_b + to_u64(first_swap_amount).unwrap()
@@ -5773,7 +5776,7 @@ mod tests {
             )
             .unwrap();
         let fee_account =
-            spl_token::state::Account::unpack(&accounts.pool_fee_account.data).unwrap();
+            spl_token_interface::state::Account::unpack(&accounts.pool_fee_account.data).unwrap();
         assert_eq!(fee_account.amount, to_u64(first_fee + second_fee).unwrap());
     }
 
@@ -5845,7 +5848,7 @@ mod tests {
         do_process_instruction_with_fee_constraints(
             initialize(
                 &SWAP_PROGRAM_ID,
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.swap_key,
                 &accounts.authority_key,
                 &accounts.token_a_key,
@@ -5895,7 +5898,7 @@ mod tests {
         do_process_instruction_with_fee_constraints(
             swap(
                 &SWAP_PROGRAM_ID,
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.swap_key,
                 &accounts.authority_key,
                 &accounts.authority_key,
@@ -5930,9 +5933,9 @@ mod tests {
         .unwrap();
 
         // check that fees were taken in the host fee account
-        let host_fee_account = spl_token::state::Account::unpack(&pool_account.data).unwrap();
+        let host_fee_account = spl_token_interface::state::Account::unpack(&pool_account.data).unwrap();
         let owner_fee_account =
-            spl_token::state::Account::unpack(&accounts.pool_fee_account.data).unwrap();
+            spl_token_interface::state::Account::unpack(&accounts.pool_fee_account.data).unwrap();
         let total_fee = owner_fee_account.amount * host_fee_denominator
             / (host_fee_denominator - host_fee_numerator);
         assert_eq!(
@@ -5995,7 +5998,7 @@ mod tests {
         do_process_instruction_with_fee_constraints(
             initialize(
                 &SWAP_PROGRAM_ID,
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.swap_key,
                 &accounts.authority_key,
                 &accounts.token_a_key,
@@ -6030,7 +6033,7 @@ mod tests {
                   amount: u64| {
             rescue_token(
                 &SWAP_PROGRAM_ID,
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &swap_key,
                 authority,
                 rescuer,
@@ -6044,9 +6047,9 @@ mod tests {
         // A token unrelated to the pool, sent to an account owned by the swap authority.
         let stray_amount = 7_777;
         let (stray_mint_key, mut stray_mint_account) =
-            create_mint(&spl_token::id(), &user_key, None);
+            create_mint(&spl_token_interface::id(), &user_key, None);
         let (stray_key, mut stray_account) = mint_token(
-            &spl_token::id(),
+            &spl_token_interface::id(),
             &stray_mint_key,
             &mut stray_mint_account,
             &user_key,
@@ -6054,7 +6057,7 @@ mod tests {
             stray_amount,
         );
         let (recipient_key, mut recipient_account) = mint_token(
-            &spl_token::id(),
+            &spl_token_interface::id(),
             &stray_mint_key,
             &mut stray_mint_account,
             &user_key,
@@ -6184,7 +6187,7 @@ mod tests {
         {
             let delegated_amount = 500;
             let (delegated_key, mut delegated_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &stray_mint_key,
                 &mut stray_mint_account,
                 &user_key,
@@ -6193,7 +6196,7 @@ mod tests {
             );
             do_process_instruction(
                 approve(
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &delegated_key,
                     &authority_key,
                     &user_key,
@@ -6257,8 +6260,8 @@ mod tests {
                 &constraints,
             )
             .unwrap();
-            let stray = spl_token::state::Account::unpack(&stray_account.data).unwrap();
-            let recipient = spl_token::state::Account::unpack(&recipient_account.data).unwrap();
+            let stray = spl_token_interface::state::Account::unpack(&stray_account.data).unwrap();
+            let recipient = spl_token_interface::state::Account::unpack(&recipient_account.data).unwrap();
             assert_eq!(stray.amount, stray_amount - first);
             assert_eq!(recipient.amount, first);
 
@@ -6276,8 +6279,8 @@ mod tests {
                 &constraints,
             )
             .unwrap();
-            let stray = spl_token::state::Account::unpack(&stray_account.data).unwrap();
-            let recipient = spl_token::state::Account::unpack(&recipient_account.data).unwrap();
+            let stray = spl_token_interface::state::Account::unpack(&stray_account.data).unwrap();
+            let recipient = spl_token_interface::state::Account::unpack(&recipient_account.data).unwrap();
             assert_eq!(stray.amount, 0);
             assert_eq!(recipient.amount, stray_amount);
         }
@@ -6286,7 +6289,7 @@ mod tests {
         {
             let lp_amount = 42;
             let (stray_lp_key, mut stray_lp_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.pool_mint_key,
                 &mut accounts.pool_mint_account,
                 &authority_key,
@@ -6294,7 +6297,7 @@ mod tests {
                 lp_amount,
             );
             let (user_lp_key, mut user_lp_account) = mint_token(
-                &spl_token::id(),
+                &spl_token_interface::id(),
                 &accounts.pool_mint_key,
                 &mut accounts.pool_mint_account,
                 &authority_key,
@@ -6309,13 +6312,13 @@ mod tests {
                 &constraints,
             )
             .unwrap();
-            let user_lp = spl_token::state::Account::unpack(&user_lp_account.data).unwrap();
+            let user_lp = spl_token_interface::state::Account::unpack(&user_lp_account.data).unwrap();
             assert_eq!(user_lp.amount, lp_amount);
         }
 
         // reserves were never touched
-        let reserve_a = spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
-        let reserve_b = spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
+        let reserve_a = spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+        let reserve_b = spl_token_interface::state::Account::unpack(&accounts.token_b_account.data).unwrap();
         assert_eq!(reserve_a.amount, token_a_amount);
         assert_eq!(reserve_b.amount, token_b_amount);
     }
@@ -6400,7 +6403,7 @@ mod tests {
             ) = accounts.setup_token_accounts(&user_key, &swapper_key, initial_a, initial_b, 0);
             let old_swap_account = accounts.swap_account;
             let mut wrong_swap_account = old_swap_account.clone();
-            wrong_swap_account.owner = spl_token::id();
+            wrong_swap_account.owner = spl_token_interface::id();
             accounts.swap_account = wrong_swap_account;
             assert_eq!(
                 Err(ProgramError::IncorrectProgramId),
@@ -6432,7 +6435,7 @@ mod tests {
             let old_authority = accounts.authority_key;
             let (bad_authority_key, _bump_seed) = Pubkey::find_program_address(
                 &[&accounts.swap_key.to_bytes()[..]],
-                &spl_token::id(),
+                &spl_token_interface::id(),
             );
             accounts.authority_key = bad_authority_key;
             assert_eq!(
@@ -6543,7 +6546,7 @@ mod tests {
                 do_process_instruction(
                     swap(
                         &SWAP_PROGRAM_ID,
-                        &spl_token::id(),
+                        &spl_token_interface::id(),
                         &accounts.swap_key,
                         &accounts.authority_key,
                         &user_transfer_key,
@@ -6639,7 +6642,7 @@ mod tests {
                 _pool_account,
             ) = accounts.setup_token_accounts(&user_key, &swapper_key, initial_a, initial_b, 0);
             let (pool_mint_key, pool_mint_account) =
-                create_mint(&spl_token::id(), &accounts.authority_key, None);
+                create_mint(&spl_token_interface::id(), &accounts.authority_key, None);
             let old_pool_key = accounts.pool_mint_key;
             let old_pool_account = accounts.pool_mint_account;
             accounts.pool_mint_key = pool_mint_key;
@@ -6712,7 +6715,7 @@ mod tests {
                 do_process_instruction(
                     swap(
                         &SWAP_PROGRAM_ID,
-                        &spl_token::id(),
+                        &spl_token_interface::id(),
                         &accounts.swap_key,
                         &accounts.authority_key,
                         &user_transfer_key,
@@ -6871,7 +6874,7 @@ mod tests {
             do_process_instruction_with_fee_constraints(
                 swap(
                     &SWAP_PROGRAM_ID,
-                    &spl_token::id(),
+                    &spl_token_interface::id(),
                     &accounts.swap_key,
                     &accounts.authority_key,
                     &accounts.authority_key,
@@ -6946,7 +6949,7 @@ mod tests {
                 do_process_instruction_with_fee_constraints(
                     swap(
                         &SWAP_PROGRAM_ID,
-                        &spl_token::id(),
+                        &spl_token_interface::id(),
                         &accounts.swap_key,
                         &accounts.authority_key,
                         &accounts.authority_key,
@@ -7201,15 +7204,15 @@ mod tests {
             )
             .unwrap();
 
-        let token_a = spl_token::state::Account::unpack(&token_a_account.data).unwrap();
+        let token_a = spl_token_interface::state::Account::unpack(&token_a_account.data).unwrap();
         assert_eq!(token_a.amount, token_a_amount);
-        let token_b = spl_token::state::Account::unpack(&token_b_account.data).unwrap();
+        let token_b = spl_token_interface::state::Account::unpack(&token_b_account.data).unwrap();
         assert_eq!(token_b.amount, token_b_amount);
         let swap_token_a =
-            spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+            spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
         assert_eq!(swap_token_a.amount, 0);
         let swap_token_b =
-            spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
+            spl_token_interface::state::Account::unpack(&accounts.token_b_account.data).unwrap();
         assert_eq!(swap_token_b.amount, 0);
     }
 
@@ -7306,15 +7309,15 @@ mod tests {
             )
             .unwrap();
 
-        let token_a = spl_token::state::Account::unpack(&token_a_account.data).unwrap();
+        let token_a = spl_token_interface::state::Account::unpack(&token_a_account.data).unwrap();
         assert_eq!(token_a.amount, swap_token_a_amount);
-        let token_b = spl_token::state::Account::unpack(&token_b_account.data).unwrap();
+        let token_b = spl_token_interface::state::Account::unpack(&token_b_account.data).unwrap();
         assert_eq!(token_b.amount, 750);
         let swap_token_a =
-            spl_token::state::Account::unpack(&accounts.token_a_account.data).unwrap();
+            spl_token_interface::state::Account::unpack(&accounts.token_a_account.data).unwrap();
         assert_eq!(swap_token_a.amount, 0);
         let swap_token_b =
-            spl_token::state::Account::unpack(&accounts.token_b_account.data).unwrap();
+            spl_token_interface::state::Account::unpack(&accounts.token_b_account.data).unwrap();
         assert_eq!(swap_token_b.amount, 250);
 
         // deposit now, not enough to cover the tokens already in there

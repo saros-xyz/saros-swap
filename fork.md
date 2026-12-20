@@ -64,6 +64,27 @@ Lets `RESCUE_KEY` move tokens that were sent by mistake to a token account owned
 | `production` | Declared, no effect (see 2). |
 | `localhost` | Enables single-sided ops and the localhost owner/rescue key (see 3). Use with neither `mainnet` nor `devnet`; combining it with `mainnet`, `devnet` or `production` is a compile error. |
 
+## Building
+
+The program is built as SBPF v3. Once SIMD-0500 is active, a cluster rejects deployments and upgrades of programs built for older bytecode versions, and the Agave 4.5 CLI already refuses to deploy them.
+
+You need:
+
+- `cargo-build-sbf` 4.2 or later. The Solana CLI no longer ships it: install it with `cargo install cargo-build-sbf --locked`. Building it needs the OpenSSL headers (`libssl-dev` on Ubuntu).
+- platform-tools v1.58, pinned under `[package.metadata.solana]` in [program/Cargo.toml](program/Cargo.toml). `cargo-build-sbf` downloads it on the first build.
+
+| Command | Builds |
+| --- | --- |
+| `npm run build` | `production`, localhost program ID |
+| `npm run build:localhost` | `localhost`, for `npm test` |
+| `cargo build-sbf --manifest-path program/Cargo.toml --arch v3 --features mainnet,production` | Mainnet program ID, for deployment |
+
+Pass `--manifest-path program/Cargo.toml` when you call `cargo build-sbf` yourself. Without it, run from the repository root, it also tries to build the `sim` test helper for SBF, and fails.
+
+To check the output, run `readelf -h target/deploy/saros_swap.so | grep Flags`. An SBPF v3 build prints `Flags: 0x3, CPU Version: 3`.
+
+The program uses the Solana SDK 3.x crates (`solana-program` 6, `spl-token-interface` 2). `spl-math` has no release for them, so the modules the curves use (`checked_ceil_div`, `precise_number`, `uint`) are copied unchanged from `spl-math` 0.1.0 into [program/src/math](program/src/math), with `uint` kept on 0.8 as before. Pool math is unchanged.
+
 ## Rust unit tests
 
 The project's main coverage is the TypeScript integration suite (`npm test`). The Rust unit tests come from upstream and had not been updated for the changes above: the test build failed on recent Rust, and once it compiled, 17 of 72 tests failed. They have since been adapted to the program's actual behaviour.
@@ -74,7 +95,7 @@ Run them from the repository root:
 cargo test
 ```
 
-Expected result: 71 passed, 2 ignored.
+Expected result: 78 passed, 2 ignored. 7 of these test the math module ported from `spl-math`.
 
 To also run the single-sided tests:
 
@@ -82,7 +103,7 @@ To also run the single-sided tests:
 cargo test --features localhost
 ```
 
-Expected result: 72 passed (the two single-sided tests run, and `test_single_sided_ops_disabled` is compiled out).
+Expected result: 79 passed (the two single-sided tests run, and `test_single_sided_ops_disabled` is compiled out).
 
 How the tests were adapted:
 
