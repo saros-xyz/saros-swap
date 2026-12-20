@@ -34,6 +34,8 @@ The `#[cfg(feature = "production")]` gates around `SWAP_CONSTRAINTS` are comment
 - The curve type must be in `VALID_CURVE_TYPES`: ConstantPrice or ConstantProduct. Offset and Stable pools are rejected.
 - The fees must meet the constraint fees. The constraint fees are `FEES` and `Initialize` always carries `FEES`, so this check always passes.
 
+`RescueToken` can only be signed by `RESCUE_KEY` (see 5).
+
 The `production` feature is still declared, and `npm run build` passes it, but no code checks it anymore.
 
 ### 3. Single-sided deposit and withdraw are disabled in mainnet builds
@@ -53,12 +55,20 @@ History: `1c48582` and `903e6bb` (Nov 2022) disabled them everywhere except `loc
 
 Before Dec 2026 the curve could pay out more than requested: with 10 source and 1,000,000 destination tokens in the pool, asking for 1 paid out 90,909. The fees were also computed on the net amount and grossed up as `n² / (n − fees(n))`, which with `FEES` charged between 1 token less and 4 more than `Swap`.
 
+### 5. Rescue tokens sent to a pool by mistake
+
+`RescueToken` (instruction tag 8) is not in upstream. It moves tokens out of a token account owned by a pool's swap authority, such as an associated token account someone created for the authority when sending it a token by mistake.
+
+- Only `RESCUE_KEY` can sign it. `RESCUE_KEY` is a separate key in `mainnet` builds and the test owner key otherwise ([constraints.rs](program/src/constraints.rs)). Without swap constraints there is no rescue key, and every rescue is refused.
+- The pool's token A and token B accounts are never accepted as the source, so pool liquidity can't be moved. Any other token account the authority owns can be, including one holding the pool's own LP token.
+- The authority must own the source account. Being only its delegate is not enough.
+
 ## Build features
 
 | Feature | Effect |
 | --- | --- |
-| `mainnet` | Selects the mainnet program ID and owner key in [lib.rs](program/src/lib.rs) and [constraints.rs](program/src/constraints.rs), and disables single-sided ops (see 3). |
-| no `mainnet` | Selects the non-mainnet program ID and the test owner key. Single-sided ops are enabled. `npm run build` and `npm run build:localhost` both make this build. |
+| `mainnet` | Selects the mainnet program ID, owner key and rescue key in [lib.rs](program/src/lib.rs) and [constraints.rs](program/src/constraints.rs), and disables single-sided ops (see 3). |
+| no `mainnet` | Selects the non-mainnet program ID, and the test owner key as both owner and rescue key. Single-sided ops are enabled. `npm run build` and `npm run build:localhost` both make this build. |
 | `production` | Declared, no effect (see 2). |
 
 ## Building
@@ -94,7 +104,7 @@ Run them from the repository root:
 cargo test
 ```
 
-Expected result: 84 passed. 7 of these test the math module ported from `spl-math`.
+Expected result: 86 passed. 7 of these test the math module ported from `spl-math`.
 
 To run them as a mainnet build:
 
@@ -102,13 +112,13 @@ To run them as a mainnet build:
 cargo test --features mainnet
 ```
 
-Expected result: 83 passed, 2 ignored (the two single-sided tests are ignored, and `test_single_sided_ops_disabled` runs).
+Expected result: 85 passed, 2 ignored (the two single-sided tests are ignored, and `test_single_sided_ops_disabled` runs).
 
 How the tests were adapted:
 
 - **Fixed fees:** tests that create pools use `Fees::default()` (`FEES`) for their expected amounts. The pack/unpack tests (`pack_fees`, `swap_v1_pack`, `swap_version_pack`, `pack_intialize`) check that fees are written correctly and that unpacking returns `FEES`. `test_initialize` checks that a pool created with custom fees ends up with `FEES`. `constant_product_no_fee` builds zero fees explicitly.
 - **Merged swap test:** per-pool fee schedules can't exist, so `test_valid_swap_curves_all_fees` and `test_valid_swap_curves_trade_fee_only` were merged into `test_valid_swap_curves`, which keeps both sets of curve parameters.
-- **Constraints:** the shared helper `do_process_instruction` runs without constraints, as upstream does outside production builds, so tests can use any fee-account owner and the Offset curve. `test_production_constraints` checks the real `SWAP_CONSTRAINTS`: wrong fee-account owner rejected, Offset curve rejected, both allowed curves accepted, hardcoded owner key valid. Tests for constraint logic pass their own constraints through `do_process_instruction_with_fee_constraints`.
+- **Constraints:** the shared helper `do_process_instruction` runs without constraints, as upstream does outside production builds, so tests can use any fee-account owner and the Offset curve. `test_production_constraints` checks the real `SWAP_CONSTRAINTS`: wrong fee-account owner rejected, Offset curve rejected, both allowed curves accepted, hardcoded owner and rescue keys valid. Tests for constraint logic pass their own constraints through `do_process_instruction_with_fee_constraints`.
 - **Withdrawals:** `test_withdraw` computes expected amounts from the pool state before the withdrawal, as the processor does. `FEES` has no withdraw fee, so the fee-account case mints pool tokens into the fee account before withdrawing from it.
 - **Single-sided ops:** `test_deposit_one_exact_in` and `test_withdraw_one_exact_out` are ignored when `mainnet` is enabled. Both use `Fees::default()` (`FEES`). As in `test_withdraw`, the fee-account case of `test_withdraw_one_exact_out` mints pool tokens into the fee account before withdrawing from it. With `mainnet`, `test_single_sided_ops_disabled` checks the mainnet behaviour: both instructions succeed and move no tokens.
 - **Swap exact out:** `constant_product_exact_out` and `swap_exact_out_doesnt_decrease_value` were failing on program bugs, not on the adaptation: they were fixed in the program (see 4). `swap_exact_out_charges_like_swap` and `pre_trading_fee_amount_is_smallest_gross_amount` check the fixed behaviour.

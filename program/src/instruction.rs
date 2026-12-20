@@ -101,6 +101,15 @@ pub struct WithdrawSingleTokenTypeExactAmountOut {
     pub maximum_pool_token_amount: u64,
 }
 
+/// RescueToken instruction data
+#[cfg_attr(feature = "fuzz", derive(Arbitrary))]
+#[repr(C)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RescueToken {
+    /// Amount of tokens to move out of the stray token account
+    pub amount: u64,
+}
+
 /// Instructions supported by the token swap program.
 #[repr(C)]
 #[derive(Debug, PartialEq)]
@@ -222,7 +231,21 @@ pub enum SwapInstruction {
     ///   5. `[]` System program
     ///   6. `[]` Rent sysvar
     ///   7. `[]` Token Metadata program
-    InitializeMetadata
+    InitializeMetadata,
+
+    ///   Rescue tokens that were mistakenly sent to a token account owned by
+    ///   the swap authority. Only the rescue key (`SwapConstraints::rescue_key`)
+    ///   may call this. The pool's token A and token B accounts hold the
+    ///   liquidity and can never be used as the source.
+    ///
+    ///   0. `[]` Token-swap
+    ///   1. `[]` swap authority
+    ///   2. `[signer]` Rescue authority (`SwapConstraints::rescue_key`)
+    ///   3. `[writable]` Source token account, owned by swap authority. Must not
+    ///   be the swap's token A or token B account.
+    ///   4. `[writable]` Destination token account, same mint as the source.
+    ///   5. '[]` Token program id
+    RescueToken(RescueToken),
 }
 
 impl SwapInstruction {
@@ -294,6 +317,10 @@ impl SwapInstruction {
             }
             7 => {
                 Self::InitializeMetadata
+            }
+            8 => {
+                let (amount, _rest) = Self::unpack_u64(rest)?;
+                Self::RescueToken(RescueToken { amount })
             }
             _ => return Err(SwapError::InvalidInstruction.into()),
         })
@@ -383,6 +410,10 @@ impl SwapInstruction {
             Self::InitializeMetadata => {
                 buf.push(7);
                 // No data to pack - metadata values are hardcoded in the processor
+            }
+            Self::RescueToken(RescueToken { amount }) => {
+                buf.push(8);
+                buf.extend_from_slice(&amount.to_le_bytes());
             }
         }
         buf
@@ -686,6 +717,35 @@ pub fn initialize_metadata(
     })
 }
 
+/// Creates a 'rescue_token' instruction.
+pub fn rescue_token(
+    program_id: &Pubkey,
+    token_program_id: &Pubkey,
+    swap_pubkey: &Pubkey,
+    authority_pubkey: &Pubkey,
+    rescue_authority_pubkey: &Pubkey,
+    source_pubkey: &Pubkey,
+    destination_pubkey: &Pubkey,
+    instruction: RescueToken,
+) -> Result<Instruction, ProgramError> {
+    let data = SwapInstruction::RescueToken(instruction).pack();
+
+    let accounts = vec![
+        AccountMeta::new_readonly(*swap_pubkey, false),
+        AccountMeta::new_readonly(*authority_pubkey, false),
+        AccountMeta::new_readonly(*rescue_authority_pubkey, true),
+        AccountMeta::new(*source_pubkey, false),
+        AccountMeta::new(*destination_pubkey, false),
+        AccountMeta::new_readonly(*token_program_id, false),
+    ];
+
+    Ok(Instruction {
+        program_id: *program_id,
+        accounts,
+        data,
+    })
+}
+
 /// Unpacks a reference from a bytes buffer.
 /// TODO actually pack / unpack instead of relying on normal memory layout.
 pub fn unpack<T>(input: &[u8]) -> Result<&T, ProgramError> {
@@ -854,6 +914,18 @@ mod tests {
         let unpacked = SwapInstruction::unpack(&expect).unwrap();
         assert_eq!(unpacked, check);
         let unpacked = SwapInstruction::unpack(&packed).unwrap();
+        assert_eq!(unpacked, check);
+    }
+
+    #[test]
+    fn pack_rescue_token() {
+        let amount: u64 = 1_234_567_890;
+        let check = SwapInstruction::RescueToken(RescueToken { amount });
+        let packed = check.pack();
+        let mut expect = vec![8];
+        expect.extend_from_slice(&amount.to_le_bytes());
+        assert_eq!(packed, expect);
+        let unpacked = SwapInstruction::unpack(&expect).unwrap();
         assert_eq!(unpacked, check);
     }
 }

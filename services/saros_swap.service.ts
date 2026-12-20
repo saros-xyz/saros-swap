@@ -746,6 +746,58 @@ export class SarosSwapService {
     return txSign;
   }
 
+  // Move tokens that were mistakenly sent to the pool authority to a recipient wallet.
+  // rescueAuthorityAccount must be the program's RESCUE_KEY. amount defaults to the full balance.
+  static async rescueToken(
+    connection: Connection,
+    payerAccount: Keypair,
+    poolAddress: PublicKey,
+    rescueAuthorityAccount: Keypair,
+    sourceTokenAddress: PublicKey, // stray token account owned by the pool authority
+    recipientAddress: PublicKey, // SOL address
+    amount: BN | null,
+    sarosSwapProgramId: PublicKey,
+  ): Promise<boolean> {
+    const transaction = new Transaction();
+
+    const sourceTokenAccountInfo = await TokenProgramService.getTokenAccountInfo(
+      connection,
+      sourceTokenAddress,
+    );
+    const rescueAmount = amount ?? sourceTokenAccountInfo.amount;
+
+    const recipientTokenAddress = TokenProgramService.findAssociatedTokenAddress(
+      recipientAddress,
+      sourceTokenAccountInfo.mint,
+    );
+    if (await SolanaService.isAddressAvailable(connection, recipientTokenAddress)) {
+      const createATAInstruction = TokenProgramInstructionService.createAssociatedTokenAccount(
+        payerAccount.publicKey,
+        recipientAddress,
+        sourceTokenAccountInfo.mint,
+      );
+      transaction.add(createATAInstruction);
+    }
+
+    const rescueInstruction = SarosSwapInstructionService.rescueToken(
+      poolAddress,
+      rescueAuthorityAccount.publicKey,
+      sourceTokenAddress,
+      recipientTokenAddress,
+      rescueAmount,
+      sarosSwapProgramId,
+    );
+    transaction.add(rescueInstruction);
+
+    const txSign = await sendTransaction(connection, transaction, [
+      payerAccount,
+      rescueAuthorityAccount,
+    ]);
+
+    console.info(`Rescued ${rescueAmount.toString()} tokens from ${sourceTokenAddress} of pool ${poolAddress}`, '---', txSign, '\n');
+    return true;
+  }
+
   static async getPoolInfo(
     connection: Connection,
     poolAddress: PublicKey,
